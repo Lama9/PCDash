@@ -1,16 +1,20 @@
 """GPU 信息采集 — NVIDIA GPU (pynvml)"""
 
 import logging
+import time
 
 logger = logging.getLogger(__name__)
 
 _nvml_available = False
 _pynvml = None
+_last_retry = 0.0          # 上次重试 NVML 初始化的时间（monotonic）
+_RETRY_INTERVAL = 60       # 驱动未就绪时的重试间隔（秒）
 
 
 def init_gpu(device_index: int = 0) -> bool:
     """初始化 NVML，返回是否成功"""
-    global _nvml_available, _pynvml
+    global _nvml_available, _pynvml, _last_retry
+    _last_retry = time.monotonic()  # 记录本次尝试时间，避免启动后立即重复重试
     try:
         import pynvml  # nvidia-ml-py 包提供
         _pynvml = pynvml
@@ -33,6 +37,13 @@ def init_gpu(device_index: int = 0) -> bool:
 
 def collect_gpu(device_index: int = 0) -> dict | None:
     """采集 GPU 数据，不可用时返回 None"""
+    global _last_retry
+    # 开机时驱动可能晚于服务加载：未就绪时每 60 秒重试一次初始化
+    if not _nvml_available:
+        now = time.monotonic()
+        if now - _last_retry >= _RETRY_INTERVAL:
+            _last_retry = now
+            init_gpu(device_index)
     if not _nvml_available or _pynvml is None:
         return None
     try:
