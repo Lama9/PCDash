@@ -1,0 +1,248 @@
+{
+  "version": "1.0",
+  "sample_rate": 24000,
+  "bitrate": "128k",
+  "voices": [
+    {
+      "track": 101,
+      "scene": "success",
+      "lang_tag": "普通话·甜美女声",
+      "voice": "zh-CN-XiaoxiaoNeural",
+      "rate": "+5%",
+      "pitch": "+2Hz",
+      "text": "老大，活干完啦，快来看看满不满意！",
+      "note": "温柔亲切、自然汇报任务完成"
+    },
+    {
+      "track": 102,
+      "scene": "success",
+      "lang_tag": "东北话·搞笑女声",
+      "voice": "zh-CN-liaoning-XiaobeiNeural",
+      "rate": "+5%",
+      "pitch": "+0Hz",
+      "text": "老大，这活儿整明白啦，嘎嘎丝滑，来瞅一眼呗！",
+      "note": "东北风味夸赞任务丝滑完成"
+    },
+    {
+      "track": 103,
+      "scene": "success",
+      "lang_tag": "川渝口语·阳光男声拟演",
+      "voice": "zh-CN-YunxiNeural",
+      "rate": "+8%",
+      "pitch": "-3Hz",
+      "text": "老大，要得咯！全部搞定了，巴适得板，安逸得很！",
+      "note": "川渝口语词汇拟演：全部搞定，非常舒适满意"
+    },
+    {
+      "track": 104,
+      "scene": "success",
+      "lang_tag": "粤语·港风男声",
+      "voice": "zh-HK-WanLungNeural",
+      "rate": "+5%",
+      "pitch": "+0Hz",
+      "text": "老細，搞掂晒啦！出嚟驗收下啦，掂過碌蔗！",
+      "note": "老板，全搞定啦！出来验收一下吧，顺利得很！"
+    },
+    {
+      "track": 105,
+      "scene": "success",
+      "lang_tag": "陕西话·爽朗女声",
+      "voice": "zh-CN-shaanxi-XiaoniNeural",
+      "rate": "+5%",
+      "pitch": "+0Hz",
+      "text": "老大，事儿办妥咧，嘹扎咧！快过来瞅瞅！",
+      "note": "关中风味：事情办妥了，非常棒（嘹扎咧），快来看看"
+    },
+    {
+      "track": 106,
+      "scene": "success",
+      "lang_tag": "台湾腔·温柔女声",
+      "voice": "zh-TW-HsiaoChenNeural",
+      "rate": "+0%",
+      "pitch": "+2Hz",
+      "text": "老大，任务都完成啰，超棒的啦，快来验收吧！",
+      "note": "软萌台普风格提醒验收"
+    },
+    {
+      "track": 107,
+      "scene": "success",
+      "lang_tag": "美式英语·干练女声",
+      "voice": "en-US-AvaNeural",
+      "rate": "+5%",
+      "pitch": "+0Hz",
+      "text": "Mission accomplished, boss! All done and ready for your review.",
+      "note": "任务完成，老大！已全部就绪等待您审阅。"
+    },
+    {
+      "track": 108,
+      "scene": "success",
+      "lang_tag": "日语·元气女声",
+      "voice": "ja-JP-NanamiNeural",
+      "rate": "+5%",
+      "pitch": "+4Hz",
+      "text": "ボス、ミッション完了です！お疲れ様でした！",
+      "note": "Boss，任务完成！辛苦啦！"
+    },
+    {
+      "track": 201,
+      "scene": "busy",
+      "lang_tag": "川渝口语·俏皮女声拟演",
+      "voice": "zh-CN-XiaoyiNeural",
+      "rate": "+10%",
+      "pitch": "+2Hz",
+      "text": "要得！马上搞起！",
+      "note": "川渝口语词汇拟演：好的！马上开始干！"
+    },
+    {
+      "track": 202,
+      "scene": "busy",
+      "lang_tag": "东北话·豪爽女声",
+      "voice": "zh-CN-liaoning-XiaobeiNeural",
+      "rate": "+8%",
+      "pitch": "+0Hz",
+      "text": "妥妥的，这就开整！",
+      "note": "东北风味：没问题，立刻动手"
+    },
+    {
+      "track": 203,
+      "scene": "busy",
+      "lang_tag": "普通话·激情男声",
+      "voice": "zh-CN-YunjianNeural",
+      "rate": "+10%",
+      "pitch": "+0Hz",
+      "text": "收到！全速运转中！",
+      "note": "干脆利落进入全力工作状态"
+    },
+    {
+      "track": 204,
+      "scene": "busy",
+      "lang_tag": "粤语·干脆女声",
+      "voice": "zh-HK-HiuGaaiNeural",
+      "rate": "+8%",
+      "pitch": "+0Hz",
+      "text": "收到晒，即刻開工！",
+      "note": "全部收到，马上开工！"
+    },
+    {
+      "track": 205,
+      "scene": "busy",
+      "lang_tag": "陕西话·爽朗女声",
+      "voice": "zh-CN-shaanxi-XiaoniNeural",
+      "rate": "+8%",
+      "pitch": "+0Hz",
+      "text": "没麻达，交给我咧！",
+      "note": "陕西方言：没问题（没麻达），交给我了！"
+    },
+    {
+      "track": 206,
+      "scene": "busy",
+      "lang_tag": "台湾腔·阳光男声",
+      "voice": "zh-TW-YunJheNeural",
+      "rate": "+5%",
+      "pitch": "+0Hz",
+      "text": "收到啰，马上帮你处理！",
+      "note": "轻快台普应答"
+    },
+    {
+      "track": 207,
+      "scene": "busy",
+      "lang_tag": "英式英语·管家男声",
+      "voice": "en-GB-RyanNeural",
+      "rate": "+8%",
+      "pitch": "+0Hz",
+      "text": "On it, boss! Working now.",
+      "note": "收到老大，正在处理。"
+    },
+    {
+      "track": 208,
+      "scene": "busy",
+      "lang_tag": "日语·热血男声",
+      "voice": "ja-JP-KeitaNeural",
+      "rate": "+8%",
+      "pitch": "+0Hz",
+      "text": "了解！今すぐ取り掛かります！",
+      "note": "明白！现在立刻着手处理！"
+    },
+    {
+      "track": 301,
+      "scene": "alarm",
+      "lang_tag": "普通话·新闻播音男声",
+      "voice": "zh-CN-YunyangNeural",
+      "rate": "+12%",
+      "pitch": "+0Hz",
+      "text": "警告！系统检测到异常，请老大立刻介入处理！",
+      "note": "严肃专业播报异常情况"
+    },
+    {
+      "track": 302,
+      "scene": "alarm",
+      "lang_tag": "东北话·惊呼女声",
+      "voice": "zh-CN-liaoning-XiaobeiNeural",
+      "rate": "+10%",
+      "pitch": "+4Hz",
+      "text": "哎呀妈呀，出岔子啦！老大快瞅一眼，整不动了！",
+      "note": "东北风味突发告警吐槽"
+    },
+    {
+      "track": 303,
+      "scene": "alarm",
+      "lang_tag": "川渝口语·焦急男声拟演",
+      "voice": "zh-CN-YunjianNeural",
+      "rate": "+12%",
+      "pitch": "+2Hz",
+      "text": "哎哟喂，老大遭不住咯！出状况了，搞快点来看哈！",
+      "note": "川渝口语词汇拟演：顶不住了，出故障请快来看"
+    },
+    {
+      "track": 304,
+      "scene": "alarm",
+      "lang_tag": "粤语·紧张女声",
+      "voice": "zh-HK-HiuMaanNeural",
+      "rate": "+10%",
+      "pitch": "+2Hz",
+      "text": "唔好啦老細！出事啦，快啲過嚟睇下！",
+      "note": "不好啦老板！出事了，快点过来看一下！"
+    },
+    {
+      "track": 305,
+      "scene": "alarm",
+      "lang_tag": "陕西话·急切女声",
+      "voice": "zh-CN-shaanxi-XiaoniNeural",
+      "rate": "+10%",
+      "pitch": "+3Hz",
+      "text": "额滴神呀，卡壳咧！老大快些过来救场！",
+      "note": "陕西关中风味急切求助"
+    },
+    {
+      "track": 306,
+      "scene": "alarm",
+      "lang_tag": "普通话·可爱正太童声反差",
+      "voice": "zh-CN-YunxiaNeural",
+      "rate": "+12%",
+      "pitch": "+5Hz",
+      "text": "救命呀老大！遇到大麻烦啦，快点来帮帮我！",
+      "note": "萌系反差感告警求救"
+    },
+    {
+      "track": 307,
+      "scene": "alarm",
+      "lang_tag": "美式英语·严肃播报男声",
+      "voice": "en-US-ChristopherNeural",
+      "rate": "+12%",
+      "pitch": "-2Hz",
+      "text": "Alert! Alert! Attention required, boss. Please check immediately!",
+      "note": "警报！需要老大关注，请立即检查！"
+    },
+    {
+      "track": 308,
+      "scene": "alarm",
+      "lang_tag": "日语·焦急少女",
+      "voice": "ja-JP-NanamiNeural",
+      "rate": "+12%",
+      "pitch": "+6Hz",
+      "text": "大変です！エラー発生！ボス、助けてください！",
+      "note": "大事不好啦！发生错误！Boss，请帮帮我！"
+    }
+  ]
+}
+

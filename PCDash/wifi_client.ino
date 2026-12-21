@@ -6,12 +6,15 @@ extern void datahub_prevPC();
 extern void datahub_nextPC();
 extern void settings_save();
 extern void settings_saveAudioEnabled(bool en);
+extern void settings_saveVoicePack(bool enable);
+extern void settings_saveVoiceCounts(uint8_t okCnt, uint8_t busyCnt, uint8_t alarmCnt);
 extern void audio_driver_switchMode(uint8_t mode);
 extern void audio_driver_notify(AudioNotifyType type);
 extern void audio_driver_setVolume(uint8_t vol);
 extern void audio_driver_getMP3Status(bool* online, uint8_t* play_state, uint8_t* disk, uint8_t* vol);
 extern void audio_driver_testMP3();
 extern void audio_driver_playTrack(uint16_t track);
+extern void audio_driver_resetShufflers();
 
 static bool wifiEnabled = false;
 static bool wifiConnected = false;
@@ -231,6 +234,9 @@ void wifi_handleCommand(const String &cmd) {
       Serial.printf("  MP3 模块: %s [存储: %s, 状态: %s, 模块音量: %d]\n",
                     mp3_online ? "在线 (双向正常)" : "未收到模块回复 (请检查RX/TX接线或供电)",
                     diskStr, stStr, vol);
+      Serial.printf("  MP3 语音包: %s [随机池条数: 成功=%u, 工作=%u, 告警=%u]\n",
+                    app.mp3VoicePack ? "趣味语音包 (ON)" : "防社死极简音 (OFF)",
+                    app.voiceCntSuccess, app.voiceCntBusy, app.voiceCntAlarm);
     }
 
     // WiFi
@@ -369,7 +375,7 @@ void wifi_handleCommand(const String &cmd) {
         "模式2: 蜂鸣器模式 (PWM GPIO35 + 3色分立灯, CAM完好)",
         "模式3: I2S功放模式 (MAX98357A DIN=13, 借用CAM_PCLK)",
         "模式4: I2S功放+单线灯 (MAX98357A DIN=39 + WS2812 DIN=38, CAM完好)",
-        "模式5: 串口MP3模式 (HS-S49A-PL TX=35 RX=36 + 3色分立灯, CAM完好)"
+        "模式5: 串口MP3模式 (CX-SP5T TX=35 RX=36 + 3色分立灯, CAM完好)"
       };
       Serial.printf("[CMD] MODE OK: 已切换为 %s\n", modeNames[mode]);
     } else {
@@ -418,41 +424,105 @@ void wifi_handleCommand(const String &cmd) {
     }
     Serial.flush();
   }
+  // VOICE:1/0/ON/OFF/PACK/BEEP — 防社死模式与趣味语音包一键切换
+  else if (cmd.length() >= 6 && cmd.substring(0, 6).equalsIgnoreCase("VOICE:")) {
+    String val = cmd.substring(6);
+    val.trim();
+    if (val.equalsIgnoreCase("1") || val.equalsIgnoreCase("ON") ||
+        val.equalsIgnoreCase("TRUE") || val.equalsIgnoreCase("PACK")) {
+      settings_saveVoicePack(true);
+      Serial.println("[CMD] VOICE OK: 已开启趣味随机语音包模式 (PACK)");
+      audio_driver_notify(NOTIFY_SUCCESS);
+    } else if (val.equalsIgnoreCase("0") || val.equalsIgnoreCase("OFF") ||
+               val.equalsIgnoreCase("FALSE") || val.equalsIgnoreCase("BEEP")) {
+      settings_saveVoicePack(false);
+      Serial.println("[CMD] VOICE OK: 已切换为防社死极简提示音模式 (BEEP)");
+      audio_driver_notify(NOTIFY_SUCCESS);
+    } else {
+      Serial.println("[CMD] VOICE 格式错误，应为 VOICE:1 (语音包) 或 VOICE:0 (防社死极简音)");
+    }
+    Serial.flush();
+  }
+  // VOICECOUNT:ok,busy,alarm — 动态配置各场景 MP3 语音条数 (1~99)
+  else if (cmd.length() >= 11 && cmd.substring(0, 11).equalsIgnoreCase("VOICECOUNT:")) {
+    String params = cmd.substring(11);
+    params.trim();
+    int c1 = params.indexOf(',');
+    int c2 = (c1 > 0) ? params.indexOf(',', c1 + 1) : -1;
+    if (c1 > 0 && c2 > c1 + 1 && params.indexOf(',', c2 + 1) < 0) {
+      int okCnt    = params.substring(0, c1).toInt();
+      int busyCnt  = params.substring(c1 + 1, c2).toInt();
+      int alarmCnt = params.substring(c2 + 1).toInt();
+      if (okCnt >= 1 && okCnt <= MP3_VOICE_MAX_COUNT &&
+          busyCnt >= 1 && busyCnt <= MP3_VOICE_MAX_COUNT &&
+          alarmCnt >= 1 && alarmCnt <= MP3_VOICE_MAX_COUNT) {
+        settings_saveVoiceCounts((uint8_t)okCnt, (uint8_t)busyCnt, (uint8_t)alarmCnt);
+        audio_driver_resetShufflers();
+        Serial.printf("[CMD] VOICECOUNT OK: 成功=%d, 工作=%d, 告警=%d (洗牌池已重置)\n",
+                      okCnt, busyCnt, alarmCnt);
+      } else {
+        Serial.printf("[CMD] VOICECOUNT 数值越界，每段允许 1~%d\n", MP3_VOICE_MAX_COUNT);
+      }
+    } else {
+      Serial.println("[CMD] VOICECOUNT 格式错误，应为 VOICECOUNT:ok,busy,alarm (如 VOICECOUNT:8,8,8)");
+    }
+    Serial.flush();
+  }
   // TEST:MP3 — 专门测试 CX-SP5T 模块硬件通信
   else if (cmd.equalsIgnoreCase("TEST:MP3") || cmd.equalsIgnoreCase("TESTMP3")) {
     audio_driver_testMP3();
     Serial.flush();
   }
-  // PLAY:1~3 — 手动点播测试音效 (1=成功, 2=工作, 3=告警3轮)
+  // PLAY:OK/BUSY/ALARM 或 PLAY:1~65535 — 手动点播测试场景或指定编号曲目
   else if (cmd.length() >= 5 && cmd.substring(0, 5).equalsIgnoreCase("PLAY:")) {
     String val = cmd.substring(5);
     val.trim();
-    int track = val.toInt();
-    if (track >= 1 && track <= 10) {
-      audio_driver_playTrack((uint16_t)track);
+    if (val.equalsIgnoreCase("OK") || val.equalsIgnoreCase("SUCCESS")) {
+      Serial.println("[CMD] 手动触发场景试听: SUCCESS");
+      audio_driver_notify(NOTIFY_SUCCESS);
+    } else if (val.equalsIgnoreCase("BUSY")) {
+      Serial.println("[CMD] 手动触发场景试听: BUSY");
+      audio_driver_notify(NOTIFY_BUSY);
+    } else if (val.equalsIgnoreCase("ALARM")) {
+      Serial.println("[CMD] 手动触发场景试听: ALARM");
+      audio_driver_notify(NOTIFY_ALARM);
     } else {
-      Serial.println("[CMD] PLAY 格式错误，应为 PLAY:1, PLAY:2, PLAY:3");
+      bool allDigits = val.length() > 0;
+      for (int i = 0; i < (int)val.length(); i++) {
+        if (!isDigit(val[i])) {
+          allDigits = false;
+          break;
+        }
+      }
+      long track = allDigits ? val.toInt() : 0;
+      if (track >= 1 && track <= 65535) {
+        audio_driver_playTrack((uint16_t)track);
+      } else {
+        Serial.println("[CMD] PLAY 格式错误，应为 PLAY:OK/BUSY/ALARM 或 PLAY:1~65535 (如 PLAY:102)");
+      }
     }
     Serial.flush();
   }
   // HELP / ? — 打印配置命令说明
   else if (cmd.equalsIgnoreCase("HELP") || cmd.equals("?")) {
     Serial.println("\n====== PCDash 串口配置命令帮助 ======");
-    Serial.println("  WIFI:ssid,password    - 配置 WiFi SSID 与密码（写入 EEPROM）");
-    Serial.println("  PCIP:index,ip         - 设置槽位 PC IP (0-2, 如 PCIP:0,192.168.1.100)");
-    Serial.println("  PORT:index,port       - 设置槽位 HTTP 轮询端口 (0-2, 默认 18266, 如 PORT:0,18266)");
-    Serial.println("  DELPC:index           - 删除槽位 PC 配置并重排 (如 DELPC:0)");
-    Serial.println("  STATUS                - 打印系统全量运行状态与诊断信息");
-    Serial.println("  PREV / PAGE:PREV      - 翻到上一页（上一台设备）");
-    Serial.println("  NEXT / PAGE:NEXT      - 翻到下一页（下一台设备）");
-    Serial.println("  AUTOSCROLL:1/0        - 开启/关闭设备自动轮换 (支持 ON/OFF，写入 EEPROM)");
-    Serial.println("  SCROLLTIME:sec        - 设置自动轮换时间间隔 (秒，默认 3，范围 1-3600，写入 EEPROM)");
-    Serial.println("  MODE:1~5              - 设置硬件模式 (1:无声, 2:蜂鸣器, 3:I2S+3色灯, 4:I2S+单线灯, 5:串口MP3)");
-    Serial.println("  AUDIO:1/0             - 开启/关闭语音与声音播报 (支持 ON/OFF，写入 EEPROM)");
-    Serial.println("  VOLUME:0~30 / VOL:0~30- 设置系统播报音量 (默认 25，写入 EEPROM)");
-    Serial.println("  PLAY:1~3              - 手动点播提示音测试 (1:成功, 2:工作中, 3:告警3轮)");
-    Serial.println("  TEST:MP3              - 专用 CX-SP5T 硬件串口双向通信诊断");
-    Serial.println("  HELP                  - 打印此配置命令帮助说明");
+    Serial.println("  WIFI:ssid,password       - 配置 WiFi SSID 与密码（写入 EEPROM）");
+    Serial.println("  PCIP:index,ip            - 设置槽位 PC IP (0-2, 如 PCIP:0,192.168.1.100)");
+    Serial.println("  PORT:index,port          - 设置槽位 HTTP 轮询端口 (0-2, 默认 18266, 如 PORT:0,18266)");
+    Serial.println("  DELPC:index              - 删除槽位 PC 配置并重排 (如 DELPC:0)");
+    Serial.println("  STATUS                   - 打印系统全量运行状态与诊断信息");
+    Serial.println("  PREV / PAGE:PREV         - 翻到上一页（上一台设备）");
+    Serial.println("  NEXT / PAGE:NEXT         - 翻到下一页（下一台设备）");
+    Serial.println("  AUTOSCROLL:1/0           - 开启/关闭设备自动轮换 (支持 ON/OFF，写入 EEPROM)");
+    Serial.println("  SCROLLTIME:sec           - 设置自动轮换时间间隔 (秒，默认 3，范围 1-3600，写入 EEPROM)");
+    Serial.println("  MODE:1~5                 - 设置硬件模式 (1:无声, 2:蜂鸣器, 3:I2S+3色灯, 4:I2S+单线灯, 5:串口MP3)");
+    Serial.println("  AUDIO:1/0                - 开启/关闭语音与声音播报 (支持 ON/OFF，写入 EEPROM)");
+    Serial.println("  VOLUME:0~30 / VOL:0~30   - 设置系统播报音量 (默认 25，写入 EEPROM)");
+    Serial.println("  VOICE:1/0                - 模式5防社死切换 (1/ON/PACK=随机语音包, 0/OFF/BEEP=极简提示音)");
+    Serial.println("  VOICECOUNT:ok,busy,alarm - 设置各场景 MP3 语音总数 (默认 8,8,8，写入 EEPROM)");
+    Serial.println("  PLAY:OK/BUSY/ALARM|编号  - 手动触发场景抽签试听或直接点播指定编号 MP3 (如 PLAY:102)");
+    Serial.println("  TEST:MP3                 - 专用 CX-SP5T 硬件串口双向通信诊断");
+    Serial.println("  HELP                     - 打印此配置命令帮助说明");
     Serial.println("  注: 直接发送以 '{' 开头的 JSON 数据帧将通过串口直推通道解析上屏");
     Serial.println("=====================================\n");
     Serial.flush();

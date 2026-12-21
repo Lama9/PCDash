@@ -37,6 +37,18 @@
 #define PIN_MP3_TX        35   // 模式 5: 串口 MP3 TX (连接到模块 RX)
 #define PIN_MP3_RX        36   // 模式 5: 串口 MP3 RX (连接到模块 TX)
 
+// ======== 串口 MP3 语音包编号段定义 (TF 卡根目录 5 位命名) ========
+#define MP3_BEEP_SUCCESS        1    // 防社死极简成功音: 00001.mp3
+#define MP3_BEEP_BUSY           2    // 防社死极简工作音: 00002.mp3
+#define MP3_BEEP_ALARM          3    // 防社死极简告警音: 00003.mp3
+#define MP3_VOICE_BASE_SUCCESS  101  // 趣味语音池-成功起始编号: 00101.mp3~
+#define MP3_VOICE_BASE_BUSY     201  // 趣味语音池-工作起始编号: 00201.mp3~
+#define MP3_VOICE_BASE_ALARM    301  // 趣味语音池-告警起始编号: 00301.mp3~
+#define MP3_VOICE_DEF_SUCCESS   8    // 成功语音默认条数
+#define MP3_VOICE_DEF_BUSY      8    // 工作语音默认条数
+#define MP3_VOICE_DEF_ALARM     8    // 告警语音默认条数
+#define MP3_VOICE_MAX_COUNT     99   // 单场景语音池上限 (避免编号跨越进下一分段)
+
 // 触摸屏引脚（T_CS / T_CLK / T_DIN / T_DO）
 #define TOUCH_CS_PIN   1
 #define TOUCH_CLK_PIN  42

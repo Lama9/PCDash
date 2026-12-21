@@ -3,6 +3,8 @@
 #include "config.h"
 #include "data_model.h"
 #include <ESP_I2S.h>
+#include <esp_random.h>
+#include <esp_system.h>
 #include <math.h>
 
 extern AppState app;
@@ -24,6 +26,54 @@ struct CXModuleStatus {
     unsigned long last_rx;
 };
 static CXModuleStatus s_cx_status = {false, 0, 0xFF, 25, 0};
+
+// ── 语音包 Fisher-Yates 洗牌队列 (杜绝连续两次重复播报同一句) ──
+static VoiceShuffler s_shuf_ok    = {{0}, 0, 0, 0, false};
+static VoiceShuffler s_shuf_busy  = {{0}, 0, 0, 0, false};
+static VoiceShuffler s_shuf_alarm = {{0}, 0, 0, 0, false};
+
+static void _shuffler_refill(VoiceShuffler* shuf, uint8_t count) {
+    if (count < 1) count = 1;
+    if (count > MP3_VOICE_MAX_COUNT) count = MP3_VOICE_MAX_COUNT;
+
+    for (uint8_t i = 0; i < count; i++) {
+        shuf->order[i] = i;
+    }
+    for (uint8_t i = count - 1; i > 0; i--) {
+        uint8_t j = (uint8_t)(esp_random() % (i + 1));
+        uint8_t tmp = shuf->order[i];
+        shuf->order[i] = shuf->order[j];
+        shuf->order[j] = tmp;
+    }
+    // 跨轮衔接避免新轮第一首恰好等于上一轮最后一首
+    if (shuf->initialized && count > 1 && shuf->order[0] == shuf->last_idx) {
+        uint8_t swap_i = 1 + (uint8_t)(esp_random() % (count - 1));
+        uint8_t tmp = shuf->order[0];
+        shuf->order[0] = shuf->order[swap_i];
+        shuf->order[swap_i] = tmp;
+    }
+    shuf->count = count;
+    shuf->pos = 0;
+    shuf->initialized = true;
+}
+
+static uint8_t _shuffler_next(VoiceShuffler* shuf, uint8_t count) {
+    if (count < 1) count = 1;
+    if (count > MP3_VOICE_MAX_COUNT) count = MP3_VOICE_MAX_COUNT;
+
+    if (!shuf->initialized || shuf->count != count || shuf->pos >= shuf->count) {
+        _shuffler_refill(shuf, count);
+    }
+    uint8_t picked = shuf->order[shuf->pos++];
+    shuf->last_idx = picked;
+    return picked;
+}
+
+void audio_driver_resetShufflers() {
+    s_shuf_ok.initialized    = false;
+    s_shuf_busy.initialized  = false;
+    s_shuf_alarm.initialized = false;
+}
 
 // ── CX-SP5T 协议指令帧发送: FE [LEN] FF FF [CMD] [DATA...] [SUM] BE ─
 static void _send_cx_cmd(uint8_t cmd, const uint8_t* data, uint8_t data_len) {
@@ -165,6 +215,8 @@ static void _play_sine_i2s(int freq, int duration_ms, int amplitude = 4000) {
 static void audio_task(void* pvParameters) {
     AudioNotifyType type;
     unsigned long last_query = 0;
+    AudioNotifyType last_mp3_type = NOTIFY_NONE;
+    unsigned long last_mp3_ms = 0;
 
     for (;;) {
         // 100ms 超时等待，兼顾 RX 状态轮询
@@ -207,13 +259,39 @@ static void audio_task(void* pvParameters) {
                         }
                     }
                 } else if (app.hardwareMode == HW_MODE_UART_MP3) {
-                    // 模式 5: CX-SP5T 模块 (00001=成功, 00002=进行中, 00003=告警3轮)
-                    if (type == NOTIFY_SUCCESS) {
-                        _cx_play_track(1);
-                    } else if (type == NOTIFY_BUSY) {
-                        _cx_play_track(2);
-                    } else if (type == NOTIFY_ALARM) {
-                        _cx_play_track(3);
+                    // 模式 5: CX-SP5T 串口 MP3 (防抖 + 防社死切换 + 洗牌随机选曲)
+                    unsigned long now_ms = millis();
+                    unsigned long cooldown = (type == NOTIFY_ALARM) ? 800UL : 1200UL;
+                    if (type == last_mp3_type && (now_ms - last_mp3_ms) < cooldown) {
+                        Serial.printf("[Audio] 同类型语音冷却防抖中，跳过本次重复播报 (type=%d)\n", type);
+                    } else {
+                        last_mp3_type = type;
+                        last_mp3_ms = now_ms;
+
+                        if (!app.mp3VoicePack) {
+                            // 防社死极简提示音 (00001~00003.mp3)
+                            uint16_t beep_track = MP3_BEEP_SUCCESS;
+                            if (type == NOTIFY_BUSY) beep_track = MP3_BEEP_BUSY;
+                            else if (type == NOTIFY_ALARM) beep_track = MP3_BEEP_ALARM;
+                            Serial.printf("[Audio] MP3 防社死极简音播报: %05u.mp3\n", beep_track);
+                            _cx_play_track(beep_track);
+                        } else {
+                            // 趣味随机语音包 (101~ / 201~ / 301~)
+                            uint16_t track = MP3_VOICE_BASE_SUCCESS;
+                            const char* tag = "SUCCESS";
+                            if (type == NOTIFY_SUCCESS) {
+                                track = MP3_VOICE_BASE_SUCCESS + _shuffler_next(&s_shuf_ok, app.voiceCntSuccess);
+                                tag = "SUCCESS";
+                            } else if (type == NOTIFY_BUSY) {
+                                track = MP3_VOICE_BASE_BUSY + _shuffler_next(&s_shuf_busy, app.voiceCntBusy);
+                                tag = "BUSY";
+                            } else if (type == NOTIFY_ALARM) {
+                                track = MP3_VOICE_BASE_ALARM + _shuffler_next(&s_shuf_alarm, app.voiceCntAlarm);
+                                tag = "ALARM";
+                            }
+                            Serial.printf("[Audio] MP3 语音包随机播报 [%s]: %05u.mp3\n", tag, track);
+                            _cx_play_track(track);
+                        }
                     }
                 }
             }
@@ -345,14 +423,19 @@ void audio_driver_getMP3Status(bool* online, uint8_t* play_state, uint8_t* disk,
 
 // ── 手动点播测试曲目 ──────────────────────────────────────────
 void audio_driver_playTrack(uint16_t track) {
+    if (track == 0) return;
     if (app.hardwareMode == HW_MODE_UART_MP3) {
-        Serial.printf("[CMD] 手动点播 MP3 曲目 %d (%05d.mp3)\n", track, track);
+        Serial.printf("[CMD] 手动点播 MP3 曲目 %u (%05u.mp3)\n", track, track);
         _cx_play_track(track);
     } else {
-        Serial.printf("[CMD] 模式 %d 触发测试提示音: %d\n", app.hardwareMode, track);
-        if (track == 1) audio_driver_notify(NOTIFY_SUCCESS);
-        else if (track == 2) audio_driver_notify(NOTIFY_BUSY);
-        else audio_driver_notify(NOTIFY_ALARM);
+        Serial.printf("[CMD] 模式 %d 触发测试提示音: %u\n", app.hardwareMode, track);
+        if (track == 1 || (track >= 101 && track < 200)) {
+            audio_driver_notify(NOTIFY_SUCCESS);
+        } else if (track == 2 || (track >= 201 && track < 300)) {
+            audio_driver_notify(NOTIFY_BUSY);
+        } else {
+            audio_driver_notify(NOTIFY_ALARM);
+        }
     }
 }
 

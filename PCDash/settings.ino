@@ -7,15 +7,19 @@
 #define EEPROM_AUTOSCRL_ADDR 3     // 自动轮播 (0/1)
 #define EEPROM_SCRLTIME_ADDR 4     // 自动轮播时间 (uint16_t，秒，地址 4-5)
 #define EEPROM_HWMODE_ADDR   6     // 硬件模式 (1~5: 1=无声, 2=蜂鸣器, 3=I2S+3色, 4=I2S+单线, 5=MP3)
-#define EEPROM_AUDIOEN_ADDR  7     // 全局发声开关 (0=关/静音, 1=开)
-#define EEPROM_VOLUME_ADDR   8     // 提示音音量 (0~30，默认 25)
-#define EEPROM_SSID_ADDR     10    // WiFi SSID (32 bytes)
-#define EEPROM_PASS_ADDR     42    // WiFi 密码 (32 bytes)
-#define EEPROM_PC1_IP_ADDR   80    // PC1 IP (16 bytes)
-#define EEPROM_PC2_IP_ADDR   96    // PC2 IP
-#define EEPROM_PC3_IP_ADDR   112   // PC3 IP
-#define EEPROM_PCCOUNT_ADDR  128   // PC 数量
-#define EEPROM_PORTS_ADDR    129   // 每槽位 HTTP 端口 (MAX_PC_COUNT * 2 bytes)
+#define EEPROM_AUDIOEN_ADDR    7     // 全局发声开关 (0=关/静音, 1=开)
+#define EEPROM_VOLUME_ADDR     8     // 提示音音量 (0~30，默认 25)
+#define EEPROM_VOICEPACK_ADDR  9     // 串口MP3语音包开关 (0=防社死极简, 1/0xFF=趣味语音包)
+#define EEPROM_SSID_ADDR       10    // WiFi SSID (32 bytes)
+#define EEPROM_PASS_ADDR       42    // WiFi 密码 (32 bytes)
+#define EEPROM_PC1_IP_ADDR     80    // PC1 IP (16 bytes)
+#define EEPROM_PC2_IP_ADDR     96    // PC2 IP
+#define EEPROM_PC3_IP_ADDR     112   // PC3 IP
+#define EEPROM_PCCOUNT_ADDR    128   // PC 数量
+#define EEPROM_PORTS_ADDR      129   // 每槽位 HTTP 端口 (MAX_PC_COUNT * 2 bytes)
+#define EEPROM_VOICE_CNT_OK    150   // MP3 成功语音池数量 (1~99)
+#define EEPROM_VOICE_CNT_BUSY  151   // MP3 工作语音池数量 (1~99)
+#define EEPROM_VOICE_CNT_ALARM 152   // MP3 告警语音池数量 (1~99)
 
 #define EEPROM_MAGIC_VALUE   0xAB
 
@@ -38,6 +42,10 @@ void settings_load() {
     app.hardwareMode = HW_MODE_LEGACY;
     app.audioEnabled = true;
     app.audioVolume = 25;
+    app.mp3VoicePack = true;
+    app.voiceCntSuccess = MP3_VOICE_DEF_SUCCESS;
+    app.voiceCntBusy    = MP3_VOICE_DEF_BUSY;
+    app.voiceCntAlarm   = MP3_VOICE_DEF_ALARM;
     return;
   }
 
@@ -56,6 +64,17 @@ void settings_load() {
 
   uint8_t vol = EEPROM.read(EEPROM_VOLUME_ADDR);
   app.audioVolume = (vol > 30) ? 25 : vol;
+
+  uint8_t voicePack = EEPROM.read(EEPROM_VOICEPACK_ADDR);
+  // 0xFF (旧版升级未初始化) 或 1 均默认开启趣味语音包，仅显式写入 0 为防社死极简音
+  app.mp3VoicePack = (voicePack != 0);
+
+  uint8_t cOk = EEPROM.read(EEPROM_VOICE_CNT_OK);
+  uint8_t cBusy = EEPROM.read(EEPROM_VOICE_CNT_BUSY);
+  uint8_t cAlarm = EEPROM.read(EEPROM_VOICE_CNT_ALARM);
+  app.voiceCntSuccess = (cOk >= 1 && cOk <= MP3_VOICE_MAX_COUNT) ? cOk : MP3_VOICE_DEF_SUCCESS;
+  app.voiceCntBusy    = (cBusy >= 1 && cBusy <= MP3_VOICE_MAX_COUNT) ? cBusy : MP3_VOICE_DEF_BUSY;
+  app.voiceCntAlarm   = (cAlarm >= 1 && cAlarm <= MP3_VOICE_MAX_COUNT) ? cAlarm : MP3_VOICE_DEF_ALARM;
 
   // 读取 WiFi 凭据
   for (int i = 0; i < 32; i++) {
@@ -91,13 +110,15 @@ void settings_load() {
     pc_ports[p] = (port == 0 || port == 0xFFFF) ? DEFAULT_HTTP_PORT : port;
   }
 
-  Serial.printf("[Settings] 已加载: 主题=%s 轮播=%s (间隔%u秒) 模式=%d 发声=%s 音量=%d\n",
+  Serial.printf("[Settings] 已加载: 主题=%s 轮播=%s (间隔%u秒) 模式=%d 发声=%s 音量=%d 语音包=%s (%u/%u/%u)\n",
                 app.darkTheme ? "暗" : "亮",
                 app.autoScroll ? "开" : "关",
                 app.autoScrollSec,
                 app.hardwareMode,
                 app.audioEnabled ? "开" : "静音",
-                app.audioVolume);
+                app.audioVolume,
+                app.mp3VoicePack ? "趣味随机" : "防社死极简",
+                app.voiceCntSuccess, app.voiceCntBusy, app.voiceCntAlarm);
   Serial.printf("[Settings] WiFi SSID: [%s]\n", wifi_ssid);
   Serial.printf("[Settings] WiFi PASS: [%s]\n", strlen(wifi_pass) > 0 ? "****" : "");
   Serial.printf("[Settings] PC IP 数量: %d\n", pc_ip_count);
@@ -117,6 +138,10 @@ void settings_save() {
   EEPROM.write(EEPROM_HWMODE_ADDR,       app.hardwareMode);
   EEPROM.write(EEPROM_AUDIOEN_ADDR,      app.audioEnabled ? 1 : 0);
   EEPROM.write(EEPROM_VOLUME_ADDR,       app.audioVolume);
+  EEPROM.write(EEPROM_VOICEPACK_ADDR,    app.mp3VoicePack ? 1 : 0);
+  EEPROM.write(EEPROM_VOICE_CNT_OK,      app.voiceCntSuccess);
+  EEPROM.write(EEPROM_VOICE_CNT_BUSY,    app.voiceCntBusy);
+  EEPROM.write(EEPROM_VOICE_CNT_ALARM,   app.voiceCntAlarm);
   EEPROM.commit();
   yield();
   Serial.println("[Settings] 配置已保存");
@@ -149,6 +174,29 @@ void settings_saveAudioVolume(uint8_t vol) {
   EEPROM.commit();
   yield();
   Serial.printf("[Settings] 音量已保存: %d/30\n", vol);
+}
+
+void settings_saveVoicePack(bool enable) {
+  app.mp3VoicePack = enable;
+  EEPROM.write(EEPROM_MAGIC_ADDR,     EEPROM_MAGIC_VALUE);
+  EEPROM.write(EEPROM_VOICEPACK_ADDR, enable ? 1 : 0);
+  EEPROM.commit();
+  yield();
+  Serial.printf("[Settings] MP3 语音包模式已保存: %s\n", enable ? "趣味随机语音包" : "防社死极简提示音");
+}
+
+void settings_saveVoiceCounts(uint8_t okCnt, uint8_t busyCnt, uint8_t alarmCnt) {
+  app.voiceCntSuccess = constrain(okCnt, 1, MP3_VOICE_MAX_COUNT);
+  app.voiceCntBusy    = constrain(busyCnt, 1, MP3_VOICE_MAX_COUNT);
+  app.voiceCntAlarm   = constrain(alarmCnt, 1, MP3_VOICE_MAX_COUNT);
+  EEPROM.write(EEPROM_MAGIC_ADDR,      EEPROM_MAGIC_VALUE);
+  EEPROM.write(EEPROM_VOICE_CNT_OK,    app.voiceCntSuccess);
+  EEPROM.write(EEPROM_VOICE_CNT_BUSY,  app.voiceCntBusy);
+  EEPROM.write(EEPROM_VOICE_CNT_ALARM, app.voiceCntAlarm);
+  EEPROM.commit();
+  yield();
+  Serial.printf("[Settings] MP3 语音条数已保存: 成功=%u, 工作=%u, 告警=%u\n",
+                app.voiceCntSuccess, app.voiceCntBusy, app.voiceCntAlarm);
 }
 
 void settings_saveWiFi(const char* ssid, const char* pass) {

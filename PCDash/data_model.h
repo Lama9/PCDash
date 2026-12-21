@@ -105,6 +105,15 @@ enum AudioNotifyType : uint8_t {
   NOTIFY_ALARM     // 红灯: 告警/错误 (急促双嘟音)
 };
 
+// 语音包 Fisher-Yates 洗牌队列状态 (放头文件防止 Arduino .ino 预处理自动生成的原型找不到类型)
+struct VoiceShuffler {
+  uint8_t order[MP3_VOICE_MAX_COUNT];
+  uint8_t count;
+  uint8_t pos;
+  uint8_t last_idx;
+  bool    initialized;
+};
+
 // 系统运行状态机
 enum SystemState : byte {
   STATE_BOOT,
@@ -122,9 +131,13 @@ struct AppState {
   byte pcCount;
   bool autoScroll;
   uint16_t autoScrollSec;  // 自动轮换间隔（秒），默认 3
-  uint8_t  hardwareMode;   // 硬件模式 (1~5，默认 1)
-  bool     audioEnabled;   // 全局发声开关 (true=播报, false=静音)
-  uint8_t  audioVolume;    // 播报音量 (0~30，默认 25)
+  uint8_t  hardwareMode;     // 硬件模式 (1~5，默认 1)
+  bool     audioEnabled;     // 全局发声开关 (true=播报, false=静音)
+  uint8_t  audioVolume;      // 播报音量 (0~30，默认 25)
+  bool     mp3VoicePack;     // 模式5语音包开关 (true=趣味随机语音包, false=防社死极简提示音)
+  uint8_t  voiceCntSuccess;  // 成功场景语音总数 (1~99)
+  uint8_t  voiceCntBusy;     // 工作场景语音总数 (1~99)
+  uint8_t  voiceCntAlarm;    // 告警场景语音总数 (1~99)
   bool darkTheme;
   // byte brightness;  // 硬件无调光电路，已移除
   unsigned long lastPageSwitch;
