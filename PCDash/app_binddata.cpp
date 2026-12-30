@@ -14,6 +14,7 @@
 #include "ui/ui.h"
 #include "data_model.h"
 #include "config.h"
+#include "ui_palette.h"
 
 // PCDash.ino 中定义的全局变量
 extern MonitorData pcData[];
@@ -50,15 +51,15 @@ static void fmt_speed(char prefix, long bps, char* buf, size_t len) {
 // ── 辅助：Bar 前景色（绿/黄/红）────────────────────────────
 static void set_bar_color(lv_obj_t* bar, int val, int warn, int crit) {
     lv_color_t clr;
-    if      (val > crit) clr = lv_color_make(220, 50,  50);  // 红：超限
-    else if (val > warn) clr = lv_color_make(220, 180,  0);  // 黄：警告
-    else                 clr = lv_color_make(50,  200, 80);   // 绿：正常
+    if      (val > crit) clr = lv_color_hex(PAL_LVL_CRIT);  // 红：超限
+    else if (val > warn) clr = lv_color_hex(PAL_LVL_WARN);  // 黄：警告
+    else                 clr = lv_color_hex(PAL_LVL_OK);    // 绿：正常
     lv_obj_set_style_bg_color(bar, clr, LV_PART_INDICATOR | LV_STATE_DEFAULT);
 }
 
 // ── 辅助：点指示器颜色 ──────────────────────────────────────
 static void set_dot_color(lv_obj_t* dot, bool active) {
-    lv_color_t clr = active ? lv_color_white() : lv_color_make(66, 66, 66);
+    lv_color_t clr = active ? lv_color_white() : lv_color_hex(PAL_DIVIDER);
     lv_obj_set_style_bg_color(dot, clr, LV_PART_MAIN | LV_STATE_DEFAULT);
 }
 
@@ -238,21 +239,20 @@ static void bind_lower(const MonitorData* d) {
 static void bind_cc_status(void) {
     const char* st = ccStatus.state;
 
-    // 按钮背景色与 LED 颜色对应
-    lv_color_t clr;
-    if      (strcmp(st, "alarm")    == 0) clr = lv_color_make(220, 50,  50);
-    else if (strcmp(st, "error")    == 0) clr = lv_color_make(200, 40,  40);
-    else if (strcmp(st, "busy")     == 0) clr = lv_color_make(220, 180,  0);
-    else if (strcmp(st, "thinking") == 0) clr = lv_color_make(180, 140,  0);
-    else if (strcmp(st, "success")  == 0) clr = lv_color_make(50,  200, 80);
-    else if (strcmp(st, "idle")     == 0) clr = lv_color_make(30,  150, 60);
-    else                                   clr = lv_color_make(60,  60,  60);
-    lv_obj_set_style_bg_color(ui_ButCCStatus, clr, LV_PART_MAIN | LV_STATE_DEFAULT);
+    // 按钮底色与 LED 语义对应；文字按底色亮度自动选黑/白（状态变化时才更新样式）
+    static char last_st[12] = "";
+    if (strcmp(last_st, st) != 0) {
+        strlcpy(last_st, st, sizeof(last_st));
+        lv_color_t bg, fg;
+        pal_state_button(st, &bg, &fg);
+        lv_obj_set_style_bg_color(ui_ButCCStatus, bg, LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_text_color(ui_lblCCStatus, fg, LV_PART_MAIN | LV_STATE_DEFAULT);
+    }
 
     // 标签：[CC-N]
     char buf[16];
     snprintf(buf, sizeof(buf), "[CC-%d]", ccStatus.count);
-    lv_label_set_text(ui_lblCCStatus, buf);
+    if (strcmp(lv_label_get_text(ui_lblCCStatus), buf) != 0) lv_label_set_text(ui_lblCCStatus, buf);
 }
 
 static void bind_dots(void) {
@@ -275,8 +275,10 @@ static void bind_dots(void) {
 void app_binddata_init(void) {
     // 写入不随数据变化的静态标签文字
     lv_label_set_text(ui_lblCCStatus,  "[CC-0]");
-    lv_obj_set_style_bg_color(ui_ButCCStatus, lv_color_make(60, 60, 60),
+    lv_obj_set_style_bg_color(ui_ButCCStatus, lv_color_hex(PAL_OFF_BTN),
                               LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(ui_lblCCStatus, lv_color_hex(PAL_TEXT),
+                                LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_label_set_text(ui_lblcputitle,     "---");   // 会在首次数据更新时替换为型号
     lv_label_set_text(ui_lblgputitle,     "---");
     lv_label_set_text(ui_lblcity,         "--");

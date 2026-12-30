@@ -19,6 +19,7 @@
 #include "ui/ui.h"
 #include "data_model.h"
 #include "config.h"
+#include "ui_palette.h"
 
 extern CCStatus ccStatus;
 
@@ -37,10 +38,7 @@ extern CCStatus ccStatus;
 #define QUOTA_STALE_SEC 600                 // 额度数据超过 10 分钟未更新视为陈旧
 
 // ── 颜色
-#define CLR_BG       0x00164A
-#define CLR_CARD     0x001040
-#define CLR_SEP      0x1E4080
-#define CLR_BAR_BG   0x203060
+// 颜色统一取自 ui_palette.h（纯黑底高对比度方案）
 
 // ── 屏幕级控件
 static lv_obj_t* _scr = NULL;
@@ -91,23 +89,17 @@ static lv_style_t _st_dot;     // 圆点
 
 // 状态 → 颜色（与主屏按钮 / LED 一致）
 static lv_color_t _state_color(const char* st) {
-    if (strcmp(st, "alarm")    == 0) return lv_color_make(220, 50,  50);
-    if (strcmp(st, "error")    == 0) return lv_color_make(200, 40,  40);
-    if (strcmp(st, "busy")     == 0) return lv_color_make(220, 180,  0);
-    if (strcmp(st, "thinking") == 0) return lv_color_make(180, 140,  0);
-    if (strcmp(st, "success")  == 0) return lv_color_make(50,  200, 80);
-    if (strcmp(st, "idle")     == 0) return lv_color_make(30,  150, 60);
-    return lv_color_make(80, 80, 80);
+    return pal_state(st);
 }
 
 // 已用额度 → 颜色档位（与 claude-hud getQuotaColor 一致）：
 //   0=亮蓝(<75%) 1=亮品红(75~89%) 2=红(≥90%) 3=灰(无效/陈旧)
 static lv_color_t _quota_color(int idx) {
     switch (idx) {
-        case 0:  return lv_color_make(90, 140, 255);
-        case 1:  return lv_color_make(235, 90, 235);
-        case 2:  return lv_color_make(230, 50, 50);
-        default: return lv_color_make(90, 90, 90);
+        case 0:  return lv_color_hex(PAL_Q_NORMAL);
+        case 1:  return lv_color_hex(PAL_Q_WARN);
+        case 2:  return lv_color_hex(PAL_Q_CRIT);
+        default: return lv_color_hex(PAL_Q_STALE);
     }
 }
 
@@ -155,7 +147,7 @@ static void _init_styles(void) {
     lv_style_set_pad_all(&_st_plain, 0);
 
     lv_style_init(&_st_bar_bg);
-    lv_style_set_bg_color(&_st_bar_bg, lv_color_hex(CLR_BAR_BG));
+    lv_style_set_bg_color(&_st_bar_bg, lv_color_hex(PAL_TRACK));
     lv_style_set_bg_opa(&_st_bar_bg, LV_OPA_COVER);
     lv_style_set_radius(&_st_bar_bg, 2);
 
@@ -200,7 +192,7 @@ static lv_obj_t* _mk_dot(lv_obj_t* parent, int x, int y, int d) {
     lv_obj_remove_flag(o, (lv_obj_flag_t)(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE));
     lv_obj_set_size(o, d, d);
     lv_obj_set_pos(o, x, y);
-    lv_obj_set_style_bg_color(o, lv_color_make(80, 80, 80), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(o, lv_color_hex(PAL_OFF), LV_PART_MAIN);
     return o;
 }
 
@@ -398,7 +390,7 @@ lv_obj_t* cc_screen_create(void) {
     _scr = lv_obj_create(NULL);
     lv_obj_add_event_cb(_scr, scr_del_cb, LV_EVENT_DELETE, NULL);
     lv_obj_set_size(_scr, SCREEN_W, SCREEN_H);
-    lv_obj_set_style_bg_color(_scr, lv_color_hex(CLR_BG), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(_scr, lv_color_hex(PAL_BG), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(_scr, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_remove_flag(_scr, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(_scr, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -413,7 +405,9 @@ lv_obj_t* cc_screen_create(void) {
     lv_obj_add_style(btn_back, &_st_plain, LV_PART_MAIN);
     lv_obj_set_size(btn_back, 42, 14);
     lv_obj_set_pos(btn_back, SCREEN_W - 44, 1);
-    lv_obj_set_style_bg_color(btn_back, lv_color_hex(0x003080), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(btn_back, lv_color_hex(PAL_BTN), LV_PART_MAIN);
+    lv_obj_set_style_border_width(btn_back, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(btn_back, lv_color_hex(PAL_BORDER), LV_PART_MAIN);
     lv_obj_set_style_radius(btn_back, 2, LV_PART_MAIN);
     lv_obj_set_style_shadow_width(btn_back, 0, LV_PART_MAIN);
     lv_obj_add_event_cb(btn_back, back_btn_cb, LV_EVENT_CLICKED, NULL);
@@ -430,26 +424,29 @@ lv_obj_t* cc_screen_create(void) {
     lv_obj_add_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_pos(card, CARD_X, CARD_Y);
     lv_obj_set_size(card, CARD_W, CARD_H);
-    lv_obj_set_style_bg_color(card, lv_color_hex(CLR_CARD), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(card, lv_color_hex(PAL_BG), LV_PART_MAIN);
+    // 卡片靠中灰边框区分层次（深色与深色的差异在 TN 屏斜视/反光时会消失）
+    lv_obj_set_style_border_width(card, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(card, lv_color_hex(PAL_BORDER), LV_PART_MAIN);
     lv_obj_set_style_radius(card, 4, LV_PART_MAIN);
 
     _card.dot   = _mk_dot(card, 6, 7, 10);
     _card.name  = _mk_label(card, &ui_font_yahei14, 0xFFFFFF, 22, 3, 200);
-    _card.state = _mk_label(card, &lv_font_montserrat_14, 0xA0A0A0, 226, 3, 80);
+    _card.state = _mk_label(card, &lv_font_montserrat_14, PAL_OFF, 226, 3, 80);
     lv_obj_set_style_text_align(_card.state, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
-    _card.act   = _mk_label(card, &lv_font_montserrat_12, 0xC0C8E0, 22, 23, CARD_W - 30);
+    _card.act   = _mk_label(card, &lv_font_montserrat_12, PAL_TEXT2, 22, 23, CARD_W - 30);
 
-    lv_label_set_text(_mk_label(card, &lv_font_montserrat_12, 0xA0A0A0, 6, 43, 0), "TODO");
+    lv_label_set_text(_mk_label(card, &lv_font_montserrat_12, PAL_TEXT3, 6, 43, 0), "TODO");
     _card.todo_bar = _mk_bar(card, 44, 47, 100, 8);
-    lv_obj_set_style_bg_color(_card.todo_bar, lv_color_make(80, 160, 255), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(_card.todo_bar, lv_color_hex(PAL_TODO), LV_PART_INDICATOR);
     _card.todo_txt = _mk_label(card, &lv_font_montserrat_12, 0xFFFFFF, 150, 43, 44);
 
-    lv_label_set_text(_mk_label(card, &lv_font_montserrat_12, 0xA0A0A0, 198, 43, 0), "CTX");
+    lv_label_set_text(_mk_label(card, &lv_font_montserrat_12, PAL_TEXT3, 198, 43, 0), "CTX");
     _card.ctx_bar = _mk_bar(card, 228, 47, 46, 8);
-    lv_obj_set_style_bg_color(_card.ctx_bar, lv_color_make(170, 120, 255), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(_card.ctx_bar, lv_color_hex(PAL_CTX), LV_PART_INDICATOR);
     _card.ctx_txt = _mk_label(card, &lv_font_montserrat_12, 0xFFFFFF, 278, 43, 30);
 
-    _card.meta = _mk_label(card, &lv_font_montserrat_12, 0x7080A0, 6, 63, CARD_W - 12);
+    _card.meta = _mk_label(card, &lv_font_montserrat_12, PAL_TEXT3, 6, 63, CARD_W - 12);
 
     // ── 额度区
     static const char* const qtag[2] = { "5H", "7D" };
@@ -457,9 +454,9 @@ lv_obj_t* cc_screen_create(void) {
         int y = QUOTA_Y + k * QUOTA_ROW_H;
         lv_label_set_text(_mk_label(_scr, &lv_font_montserrat_14, 0xFFFFFF, 8, y + 2, 0), qtag[k]);
         _quota[k].pct = _mk_label(_scr, &lv_font_montserrat_14, 0xFFFFFF, 34, y + 2, 44);
-        lv_label_set_text(_mk_label(_scr, &lv_font_montserrat_12, 0xA0A0A0, 78, y + 3, 0), "used");
+        lv_label_set_text(_mk_label(_scr, &lv_font_montserrat_12, PAL_TEXT3, 78, y + 3, 0), "used");
         _quota[k].bar = _mk_bar(_scr, 108, y + 6, 136, 10);
-        _quota[k].cd  = _mk_label(_scr, &lv_font_montserrat_12, 0xC0C8E0, 250, y + 3, 66);
+        _quota[k].cd  = _mk_label(_scr, &lv_font_montserrat_12, PAL_TEXT2, 250, y + 3, 66);
         lv_obj_set_style_text_align(_quota[k].cd, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
         _quota[k].clr_idx = -1;
     }
@@ -469,24 +466,24 @@ lv_obj_t* cc_screen_create(void) {
     lv_obj_add_style(div, &_st_plain, LV_PART_MAIN);
     lv_obj_set_size(div, SCREEN_W, 1);
     lv_obj_set_pos(div, 0, LIST_Y - 2);
-    lv_obj_set_style_bg_color(div, lv_color_hex(CLR_SEP), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(div, lv_color_hex(PAL_DIVIDER), LV_PART_MAIN);
 
     // ── 其他会话列表（可垂直滚动）
     _list = lv_obj_create(_scr);
     lv_obj_add_style(_list, &_st_plain, LV_PART_MAIN);
     lv_obj_set_pos(_list, 0, LIST_Y);
     lv_obj_set_size(_list, SCREEN_W, LIST_H);
-    lv_obj_set_style_bg_color(_list, lv_color_hex(CLR_BG), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(_list, lv_color_hex(PAL_BG), LV_PART_MAIN);
     lv_obj_set_scroll_dir(_list, LV_DIR_VER);
     lv_obj_add_flag(_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
 
-    _list_hint = _mk_label(_list, &lv_font_montserrat_12, 0x607090, 8, 4, 0);
+    _list_hint = _mk_label(_list, &lv_font_montserrat_12, PAL_TEXT3, 8, 4, 0);
     lv_label_set_text(_list_hint, "No other sessions");
 
     for (int i = 0; i < LIST_ROWS; i++) {
         int y = i * LIST_ROW_H;
         _rows[i].dot = _mk_dot(_list, 8, y + 5, 8);
-        _rows[i].lbl = _mk_label(_list, &lv_font_montserrat_12, 0xD0D8F0, 22, y + 2, SCREEN_W - 30);
+        _rows[i].lbl = _mk_label(_list, &lv_font_montserrat_12, PAL_TEXT2, 22, y + 2, SCREEN_W - 30);
         lv_obj_add_flag(_rows[i].dot, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(_rows[i].lbl, LV_OBJ_FLAG_HIDDEN);
     }
