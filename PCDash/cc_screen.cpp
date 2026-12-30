@@ -4,7 +4,7 @@
  * 布局（320×240）：
  *   0..16    标题栏：Claude Code | 模型名 | <Back
  *   18..100  焦点会话卡片：名称/状态、当前动作、TODO 进度条、CTX 进度条、ID/更新时间
- *   104..148 额度区：5H / 7D 剩余 % 横条 + 重置倒计时
+ *   104..148 额度区：5H / 7D 已用 % 横条 + 重置倒计时（配色同 claude-hud）
  *   152..240 其他会话列表（可滚动，每行 18px）
  *
  * 生命周期（与旧版一致）：
@@ -100,12 +100,13 @@ static lv_color_t _state_color(const char* st) {
     return lv_color_make(80, 80, 80);
 }
 
-// 剩余额度 → 颜色档位：0=绿(>50%) 1=黄(20~50%) 2=红(<20%) 3=灰(无效/陈旧)
+// 已用额度 → 颜色档位（与 claude-hud getQuotaColor 一致）：
+//   0=亮蓝(<75%) 1=亮品红(75~89%) 2=红(≥90%) 3=灰(无效/陈旧)
 static lv_color_t _quota_color(int idx) {
     switch (idx) {
-        case 0:  return lv_color_make(50, 200, 80);
-        case 1:  return lv_color_make(220, 180, 0);
-        case 2:  return lv_color_make(220, 50, 50);
+        case 0:  return lv_color_make(90, 140, 255);
+        case 1:  return lv_color_make(235, 90, 235);
+        case 2:  return lv_color_make(230, 50, 50);
         default: return lv_color_make(90, 90, 90);
     }
 }
@@ -324,14 +325,13 @@ static void _update_quota(void) {
             int used = (k == 0) ? q.h5 : q.d7;
             uint32_t s = (k == 0) ? q.h5s : q.d7s;
             uint32_t left = (s > elapsed) ? s - elapsed : 0;
-            int rem = 100 - used;
-            if (left == 0 && s > 0) rem = 100;   // 本地倒计时已到重置时间
-            snprintf(pct, sizeof(pct), "%d%%", rem);
+            if (left == 0 && s > 0) used = 0;    // 本地倒计时已到重置时间，窗口清零
+            snprintf(pct, sizeof(pct), "%d%%", used);
             if (stale)         strlcpy(cd, "stale", sizeof(cd));
             else if (s == 0)   strlcpy(cd, "", sizeof(cd));
             else               _fmt_left(cd, sizeof(cd), left);
-            _set_bar(_quota[k].bar, rem);
-            clr = stale ? 3 : (rem > 50 ? 0 : (rem >= 20 ? 1 : 2));
+            _set_bar(_quota[k].bar, used);
+            clr = stale ? 3 : (used >= 90 ? 2 : (used >= 75 ? 1 : 0));
         }
         _set_text(_quota[k].pct, pct);
         _set_text(_quota[k].cd, cd);
@@ -457,7 +457,7 @@ lv_obj_t* cc_screen_create(void) {
         int y = QUOTA_Y + k * QUOTA_ROW_H;
         lv_label_set_text(_mk_label(_scr, &lv_font_montserrat_14, 0xFFFFFF, 8, y + 2, 0), qtag[k]);
         _quota[k].pct = _mk_label(_scr, &lv_font_montserrat_14, 0xFFFFFF, 34, y + 2, 44);
-        lv_label_set_text(_mk_label(_scr, &lv_font_montserrat_12, 0xA0A0A0, 78, y + 3, 0), "left");
+        lv_label_set_text(_mk_label(_scr, &lv_font_montserrat_12, 0xA0A0A0, 78, y + 3, 0), "used");
         _quota[k].bar = _mk_bar(_scr, 108, y + 6, 136, 10);
         _quota[k].cd  = _mk_label(_scr, &lv_font_montserrat_12, 0xC0C8E0, 250, y + 3, 66);
         lv_obj_set_style_text_align(_quota[k].cd, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
