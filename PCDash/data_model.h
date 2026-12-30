@@ -76,6 +76,25 @@ struct MonitorData {
 struct CCSession {
   char id[10];     // session_id 前 8 位
   char state[12];  // alarm/error/busy/thinking/success/off/unknown
+  // ── v2 新增（旧服务端不下发时保持默认值）
+  char     name[32];  // 会话名（UTF-8，服务端保证 ≤31 字节）
+  char     act[32];   // 当前动作，如 "Edit app.cpp"
+  char     mdl[12];   // 模型名，如 "Opus 5.5"
+  int8_t   ctx;       // 上下文占用 %，-1=未知
+  uint8_t  td;        // 任务已完成数
+  uint8_t  tt;        // 任务总数，0=无任务
+  uint16_t age;       // 距最近事件秒数
+};
+
+// CC 账户额度（5 小时 / 7 天，所有会话共享）
+struct CCQuota {
+  bool          valid;   // 本次数据是否含额度
+  uint8_t       h5;      // 5h 已用 %
+  uint8_t       d7;      // 7d 已用 %
+  uint32_t      h5s;     // 收到时距 5h 重置秒数
+  uint32_t      d7s;     // 收到时距 7d 重置秒数
+  uint16_t      age;     // 服务端额度数据陈旧秒数
+  unsigned long recvMs;  // 收到时的 millis()，用于本地倒计时
 };
 
 // CC 聚合状态
@@ -86,6 +105,8 @@ struct CCStatus {
   CCSession sessions[MAX_CC_SESSIONS];  // session 详情
   int       session_count;              // sessions[] 有效条数
   int       ownerPC;                    // 当前拥有 CC 数据的 pcData 槽位（-1=无主）
+  uint8_t   ver;                        // 协议版本（1=旧服务端，2=含详情）
+  CCQuota   quota;                      // 账户额度（与 owner 无关，任一 PC 下发即更新）
 };
 
 // 硬件外设声光模式 (MODE:1~5)

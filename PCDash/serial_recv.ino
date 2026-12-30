@@ -141,6 +141,19 @@ int serial_parseJSON(const char* json, byte source, const char* sourceIP) {
   //   - 本次 count==0 且非 owner：忽略，不覆盖有效数据
   JsonObject cc = doc["cc"];
   if (!cc.isNull()) {
+    // 额度为账户级数据：任一 PC 下发即更新（与 ownerPC 无关）
+    JsonObject q = cc["q"];
+    if (!q.isNull()) {
+      CCQuota& qt = ccStatus.quota;
+      qt.h5     = (uint8_t)constrain((int)(q["h5"] | 0), 0, 100);
+      qt.d7     = (uint8_t)constrain((int)(q["d7"] | 0), 0, 100);
+      qt.h5s    = q["h5s"] | 0UL;
+      qt.d7s    = q["d7s"] | 0UL;
+      qt.age    = (uint16_t)min((unsigned long)(q["age"] | 0UL), 65535UL);
+      qt.recvMs = millis();
+      qt.valid  = true;
+    }
+
     int ccCount = cc["count"] | 0;
     if (ccCount > 0) {
       // 本台有活跃 CC session → 成为 owner
@@ -148,14 +161,22 @@ int serial_parseJSON(const char* json, byte source, const char* sourceIP) {
       strlcpy(ccStatus.state, cc["state"] | "unknown", sizeof(ccStatus.state));
       ccStatus.count = ccCount;
       ccStatus.valid = true;
+      ccStatus.ver   = cc["v"] | 1;
       ccStatus.session_count = 0;
       JsonArray sArr = cc["sessions"];
       for (JsonObject s : sArr) {
         if (ccStatus.session_count >= MAX_CC_SESSIONS) break;
-        strlcpy(ccStatus.sessions[ccStatus.session_count].id,
-                s["id"] | "?", sizeof(CCSession::id));
-        strlcpy(ccStatus.sessions[ccStatus.session_count].state,
-                s["state"] | "?", sizeof(CCSession::state));
+        CCSession& cs = ccStatus.sessions[ccStatus.session_count];
+        strlcpy(cs.id,    s["id"]    | "?", sizeof(cs.id));
+        strlcpy(cs.state, s["state"] | "?", sizeof(cs.state));
+        // v2 字段：缺失时取默认值，兼容旧服务端
+        strlcpy(cs.name,  s["name"]  | "",  sizeof(cs.name));
+        strlcpy(cs.act,   s["act"]   | "",  sizeof(cs.act));
+        strlcpy(cs.mdl,   s["mdl"]   | "",  sizeof(cs.mdl));
+        cs.ctx = (int8_t)constrain((int)(s["ctx"] | -1), -1, 100);
+        cs.td  = (uint8_t)constrain((int)(s["td"] | 0), 0, 255);
+        cs.tt  = (uint8_t)constrain((int)(s["tt"] | 0), 0, 255);
+        cs.age = (uint16_t)min((unsigned long)(s["age"] | 0UL), 65535UL);
         ccStatus.session_count++;
       }
     } else if (ccStatus.ownerPC == idx) {

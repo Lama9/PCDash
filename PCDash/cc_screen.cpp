@@ -1,13 +1,18 @@
 /**
- * cc_screen.cpp — CC 状态详情屏幕（纯 LVGL，不依赖 Studio）
+ * cc_screen.cpp — CC 会话详情屏幕（纯 LVGL，不依赖 SquareLine）
  *
- * 方案 B：骨架与数据分离
- *   cc_screen_create()  — 建一次骨架（标题栏、列表容器、底部摘要）
- *   cc_screen_update()  — 热刷新数据（颜色/文字），session 数量变化时重建列表行
- *   cc_screen_destroy() — 显式销毁（可选，back_btn_cb 使用 auto_del）
+ * 布局（320×240）：
+ *   0..16    标题栏：Claude Code | 模型名 | <Back
+ *   18..100  焦点会话卡片：名称/状态、当前动作、TODO 进度条、CTX 进度条、ID/更新时间
+ *   104..148 额度区：5H / 7D 剩余 % 横条 + 重置倒计时
+ *   152..240 其他会话列表（可滚动，每行 18px）
  *
- * 由 app_binddata_update() 每 200ms 调 cc_screen_update()，
- * 若 _scr == NULL（未在CC页面）立即返回。
+ * 生命周期（与旧版一致）：
+ *   cc_screen_create()  — 点击主屏 [CC-N] 按钮时创建；返回时 auto_del 销毁
+ *   cc_screen_update()  — 由 app_binddata_update() 每 200ms 在 g_data_mutex 内调用；_scr==NULL 立即返回
+ *
+ * 刷新策略：所有 set_text / set_value / set_style 均先比较，值不变不调用，避免每 200ms 标脏重绘。
+ * 内存：约 40 个对象，样式使用静态共享 lv_style_t，减少 LV_MEM 占用。
  */
 
 #include <lvgl.h>
@@ -18,34 +23,73 @@
 extern CCStatus ccStatus;
 
 // ── 布局常量
-#define TITLE_H   16
-#define SEP_H      1
-#define BOT_H     28    // 底部摘要栏高度（给 montserrat_24 留呼吸空间）
-#define LIST_Y    (TITLE_H + SEP_H)
-#define LIST_H    (SCREEN_H - LIST_Y - BOT_H)
-#define BOT_Y     (SCREEN_H - BOT_H)
-#define CARD_H    52    // 每张卡片：14pt ID(上行) + 24pt state(下行) + padding
-#define CARD_W    (SCREEN_W - 12)
+#define TITLE_H     16
+#define CARD_X      4
+#define CARD_Y      18
+#define CARD_W      (SCREEN_W - 8)
+#define CARD_H      82
+#define QUOTA_Y     104
+#define QUOTA_ROW_H 22
+#define LIST_Y      152
+#define LIST_H      (SCREEN_H - LIST_Y)
+#define LIST_ROW_H  18
+#define LIST_ROWS   (MAX_CC_SESSIONS - 1)   // 焦点会话之外最多 5 行
+#define QUOTA_STALE_SEC 600                 // 额度数据超过 10 分钟未更新视为陈旧
 
-// ── 每行 session 控件引用
+// ── 颜色
+#define CLR_BG       0x00164A
+#define CLR_CARD     0x001040
+#define CLR_SEP      0x1E4080
+#define CLR_BAR_BG   0x203060
+
+// ── 屏幕级控件
+static lv_obj_t* _scr = NULL;
+static lv_obj_t* _lbl_mdl = NULL;
+
+// ── 焦点卡片控件
 static struct {
-    lv_obj_t* row;
     lv_obj_t* dot;
-    lv_obj_t* lbl_id;
-    lv_obj_t* lbl_state;
-} _rows[MAX_CC_SESSIONS];
+    lv_obj_t* name;
+    lv_obj_t* state;
+    lv_obj_t* act;
+    lv_obj_t* todo_bar;
+    lv_obj_t* todo_txt;
+    lv_obj_t* ctx_bar;
+    lv_obj_t* ctx_txt;
+    lv_obj_t* meta;
+} _card;
 
-// ── 屏幕级控件引用
-static lv_obj_t* _scr         = NULL;
-static lv_obj_t* _list        = NULL;
-static lv_obj_t* _lbl_summary = NULL;
-static int       _built_count = -1;
+// ── 额度区控件（0=5H, 1=7D）
+static struct {
+    lv_obj_t* pct;
+    lv_obj_t* bar;
+    lv_obj_t* cd;
+    int       clr_idx;   // 当前指示条颜色档位缓存（-1=未设置）
+} _quota[2];
 
-// ── 颜色变更检测缓存（避免无谓的 set_style 调用）
-static char _last_row_state[MAX_CC_SESSIONS][12];
-static char _last_summary_state[12];
+// ── 其他会话列表
+static lv_obj_t* _list = NULL;
+static lv_obj_t* _list_hint = NULL;
+static struct {
+    lv_obj_t* dot;
+    lv_obj_t* lbl;
+} _rows[LIST_ROWS];
 
-// ── 状态 → 颜色
+// ── 状态颜色缓存（避免重复 set_style）
+static char _last_card_state[12];
+static char _last_row_state[LIST_ROWS][12];
+
+// ── 共享样式（只初始化一次，屏幕销毁后仍保留供下次复用）
+static bool       _styles_ready = false;
+static lv_style_t _st_plain;   // 无边框、无圆角、无内边距
+static lv_style_t _st_bar_bg;  // 进度条底色
+static lv_style_t _st_dot;     // 圆点
+
+// ════════════════════════════════════════════════════════════
+// 工具函数
+// ════════════════════════════════════════════════════════════
+
+// 状态 → 颜色（与主屏按钮 / LED 一致）
 static lv_color_t _state_color(const char* st) {
     if (strcmp(st, "alarm")    == 0) return lv_color_make(220, 50,  50);
     if (strcmp(st, "error")    == 0) return lv_color_make(200, 40,  40);
@@ -56,15 +100,124 @@ static lv_color_t _state_color(const char* st) {
     return lv_color_make(80, 80, 80);
 }
 
-// ── 屏幕删除时清空所有指针
+// 剩余额度 → 颜色档位：0=绿(>50%) 1=黄(20~50%) 2=红(<20%) 3=灰(无效/陈旧)
+static lv_color_t _quota_color(int idx) {
+    switch (idx) {
+        case 0:  return lv_color_make(50, 200, 80);
+        case 1:  return lv_color_make(220, 180, 0);
+        case 2:  return lv_color_make(220, 50, 50);
+        default: return lv_color_make(90, 90, 90);
+    }
+}
+
+// 文本不同才更新（LVGL v9 set_text 每次都会重绘）
+static void _set_text(lv_obj_t* lbl, const char* txt) {
+    if (!lbl) return;
+    const char* cur = lv_label_get_text(lbl);
+    if (cur && strcmp(cur, txt) == 0) return;
+    lv_label_set_text(lbl, txt);
+}
+
+static void _set_bar(lv_obj_t* bar, int v) {
+    if (!bar) return;
+    if (lv_bar_get_value(bar) != v) lv_bar_set_value(bar, v, LV_ANIM_OFF);
+}
+
+static void _set_hidden(lv_obj_t* obj, bool hidden) {
+    if (!obj) return;
+    if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN) == hidden) return;
+    if (hidden) lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+    else        lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+}
+
+// 秒数 → "3d04h" / "2h13m" / "45m" / "<1m"
+static void _fmt_left(char* buf, size_t n, uint32_t sec) {
+    uint32_t d = sec / 86400, h = (sec % 86400) / 3600, m = (sec % 3600) / 60;
+    if (d > 0)       snprintf(buf, n, "%lud%02luh", (unsigned long)d, (unsigned long)h);
+    else if (h > 0)  snprintf(buf, n, "%luh%02lum", (unsigned long)h, (unsigned long)m);
+    else if (m > 0)  snprintf(buf, n, "%lum", (unsigned long)m);
+    else             snprintf(buf, n, "<1m");
+}
+
+// 秒数 → "12s" / "5m" / "2h"
+static void _fmt_age(char* buf, size_t n, uint32_t sec) {
+    if (sec < 60)        snprintf(buf, n, "%lus", (unsigned long)sec);
+    else if (sec < 3600) snprintf(buf, n, "%lum", (unsigned long)(sec / 60));
+    else                 snprintf(buf, n, "%luh", (unsigned long)(sec / 3600));
+}
+
+static void _init_styles(void) {
+    if (_styles_ready) return;
+    lv_style_init(&_st_plain);
+    lv_style_set_border_width(&_st_plain, 0);
+    lv_style_set_radius(&_st_plain, 0);
+    lv_style_set_pad_all(&_st_plain, 0);
+
+    lv_style_init(&_st_bar_bg);
+    lv_style_set_bg_color(&_st_bar_bg, lv_color_hex(CLR_BAR_BG));
+    lv_style_set_bg_opa(&_st_bar_bg, LV_OPA_COVER);
+    lv_style_set_radius(&_st_bar_bg, 2);
+
+    lv_style_init(&_st_dot);
+    lv_style_set_border_width(&_st_dot, 0);
+    lv_style_set_radius(&_st_dot, LV_RADIUS_CIRCLE);
+    lv_style_set_bg_opa(&_st_dot, LV_OPA_COVER);
+    lv_style_set_pad_all(&_st_dot, 0);
+    _styles_ready = true;
+}
+
+// 创建标签
+static lv_obj_t* _mk_label(lv_obj_t* parent, const lv_font_t* font, uint32_t clr,
+                           int x, int y, int w) {
+    lv_obj_t* l = lv_label_create(parent);
+    lv_obj_set_style_text_font(l, font, LV_PART_MAIN);
+    lv_obj_set_style_text_color(l, lv_color_hex(clr), LV_PART_MAIN);
+    lv_obj_set_pos(l, x, y);
+    if (w > 0) {
+        lv_obj_set_width(l, w);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+    }
+    lv_label_set_text(l, "");
+    return l;
+}
+
+// 创建进度条
+static lv_obj_t* _mk_bar(lv_obj_t* parent, int x, int y, int w, int h) {
+    lv_obj_t* b = lv_bar_create(parent);
+    lv_obj_add_style(b, &_st_bar_bg, LV_PART_MAIN);
+    lv_obj_set_style_radius(b, 2, LV_PART_INDICATOR);
+    lv_obj_set_pos(b, x, y);
+    lv_obj_set_size(b, w, h);
+    lv_bar_set_range(b, 0, 100);
+    lv_bar_set_value(b, 0, LV_ANIM_OFF);
+    return b;
+}
+
+static lv_obj_t* _mk_dot(lv_obj_t* parent, int x, int y, int d) {
+    lv_obj_t* o = lv_obj_create(parent);
+    lv_obj_add_style(o, &_st_dot, LV_PART_MAIN);
+    lv_obj_remove_flag(o, (lv_obj_flag_t)(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE));
+    lv_obj_set_size(o, d, d);
+    lv_obj_set_pos(o, x, y);
+    lv_obj_set_style_bg_color(o, lv_color_make(80, 80, 80), LV_PART_MAIN);
+    return o;
+}
+
+// ════════════════════════════════════════════════════════════
+// 事件回调
+// ════════════════════════════════════════════════════════════
+
+// 屏幕删除时清空所有指针
 static void scr_del_cb(lv_event_t* e) {
     _scr = NULL;
+    _lbl_mdl = NULL;
     _list = NULL;
-    _lbl_summary = NULL;
-    _built_count = -1;
+    _list_hint = NULL;
+    memset(&_card, 0, sizeof(_card));
+    memset(_quota, 0, sizeof(_quota));
     memset(_rows, 0, sizeof(_rows));
+    memset(_last_card_state, 0, sizeof(_last_card_state));
     memset(_last_row_state, 0, sizeof(_last_row_state));
-    memset(_last_summary_state, 0, sizeof(_last_summary_state));
 }
 
 static void back_btn_cb(lv_event_t* e) {
@@ -79,217 +232,269 @@ static void back_gesture_cb(lv_event_t* e) {
     }
 }
 
-// ── 重建列表行（session 数量变化时调用）
-static void _rebuild_list(int cnt) {
-    lv_obj_clean(_list);
-    memset(_rows, 0, sizeof(_rows));
-    memset(_last_row_state, 0, sizeof(_last_row_state));
+// ════════════════════════════════════════════════════════════
+// 分区刷新
+// ════════════════════════════════════════════════════════════
 
-    if (cnt == 0) {
-        lv_obj_t* hint = lv_label_create(_list);
-        lv_label_set_text(hint, "No active CC sessions");
-        lv_obj_set_style_text_color(hint, lv_color_make(120, 120, 120),
-                                    LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_text_font(hint, &lv_font_montserrat_14,
-                                   LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_width(hint, CARD_W);
-        lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER,
-                                    LV_PART_MAIN | LV_STATE_DEFAULT);
-        _built_count = 0;
+static void _update_card(int cnt) {
+    char buf[48];
+
+    if (cnt <= 0) {
+        _set_text(_card.name, "No active CC session");
+        _set_text(_card.state, "");
+        _set_text(_card.act, "");
+        _set_text(_card.todo_txt, "");
+        _set_text(_card.ctx_txt, "");
+        _set_text(_card.meta, "");
+        _set_hidden(_card.todo_bar, true);
+        _set_hidden(_card.ctx_bar, true);
+        _set_text(_lbl_mdl, "");
+        if (strcmp(_last_card_state, "off") != 0) {
+            strlcpy(_last_card_state, "off", sizeof(_last_card_state));
+            lv_obj_set_style_bg_color(_card.dot, _state_color("off"), LV_PART_MAIN);
+        }
         return;
     }
 
-    int n = (cnt < MAX_CC_SESSIONS) ? cnt : MAX_CC_SESSIONS;
-    for (int i = 0; i < n; i++) {
-        // 卡片
-        lv_obj_t* row = lv_obj_create(_list);
-        lv_obj_set_size(row, CARD_W, CARD_H);
-        lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_set_style_bg_color(row, lv_color_hex(0x001040),
-                                   LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_bg_opa(row, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_border_width(row, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_radius(row, 4, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_pad_all(row, 6, LV_PART_MAIN | LV_STATE_DEFAULT);
+    const CCSession& s = ccStatus.sessions[0];
 
-        // 状态色圆点
-        lv_obj_t* dot = lv_obj_create(row);
-        lv_obj_set_size(dot, 12, 12);
-        lv_obj_align(dot, LV_ALIGN_LEFT_MID, 0, 0);
-        lv_obj_set_style_border_width(dot, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_radius(dot, 6, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_bg_opa(dot, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+    _set_text(_card.name, s.name[0] ? s.name : s.id);
+    _set_text(_lbl_mdl, s.mdl);
 
-        // session ID（上行，小字）
-        lv_obj_t* lbl_id = lv_label_create(row);
-        lv_obj_set_style_text_font(lbl_id, &lv_font_montserrat_14,
-                                   LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_text_color(lbl_id, lv_color_make(160, 160, 160),
-                                    LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_align(lbl_id, LV_ALIGN_TOP_LEFT, 18, 0);
+    // 状态文字大写显示
+    char st_up[12];
+    size_t i = 0;
+    for (; s.state[i] && i < sizeof(st_up) - 1; i++) st_up[i] = toupper((unsigned char)s.state[i]);
+    st_up[i] = '\0';
+    _set_text(_card.state, st_up);
 
-        // 状态文字（下行，大字，带状态色）
-        lv_obj_t* lbl_state = lv_label_create(row);
-        lv_obj_set_style_text_font(lbl_state, &lv_font_montserrat_14,
-                                   LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_align(lbl_state, LV_ALIGN_BOTTOM_LEFT, 18, 0);
-
-        _rows[i].row       = row;
-        _rows[i].dot       = dot;
-        _rows[i].lbl_id    = lbl_id;
-        _rows[i].lbl_state = lbl_state;
+    if (strcmp(_last_card_state, s.state) != 0) {
+        strlcpy(_last_card_state, s.state, sizeof(_last_card_state));
+        lv_color_t c = _state_color(s.state);
+        lv_obj_set_style_bg_color(_card.dot, c, LV_PART_MAIN);
+        lv_obj_set_style_text_color(_card.state, c, LV_PART_MAIN);
     }
 
-    _built_count = cnt;
+    _set_text(_card.act, s.act[0] ? s.act : (ccStatus.ver >= 2 ? "-" : ""));
+
+    // TODO 进度
+    if (s.tt > 0) {
+        _set_hidden(_card.todo_bar, false);
+        _set_bar(_card.todo_bar, (int)s.td * 100 / s.tt);
+        snprintf(buf, sizeof(buf), "%u/%u", s.td, s.tt);
+        _set_text(_card.todo_txt, buf);
+    } else {
+        _set_hidden(_card.todo_bar, true);
+        _set_text(_card.todo_txt, "--");
+    }
+
+    // 上下文占用
+    if (s.ctx >= 0) {
+        _set_hidden(_card.ctx_bar, false);
+        _set_bar(_card.ctx_bar, s.ctx);
+        snprintf(buf, sizeof(buf), "%d%%", s.ctx);
+        _set_text(_card.ctx_txt, buf);
+    } else {
+        _set_hidden(_card.ctx_bar, true);
+        _set_text(_card.ctx_txt, "--");
+    }
+
+    // ID + 最近事件时间 + 会话总数
+    char age[8];
+    _fmt_age(age, sizeof(age), s.age);
+    snprintf(buf, sizeof(buf), "#%.8s  %s ago   %d session(s)", s.id, age, ccStatus.count);
+    _set_text(_card.meta, buf);
 }
 
-// ── 热刷新（每 200ms 由 app_binddata_update 调用）
+static void _update_quota(void) {
+    const CCQuota& q = ccStatus.quota;
+    uint32_t elapsed = q.valid ? (millis() - q.recvMs) / 1000 : 0;
+    bool stale = !q.valid || (q.age + elapsed) > QUOTA_STALE_SEC;
+
+    for (int k = 0; k < 2; k++) {
+        if (!_quota[k].bar) continue;
+        char pct[12], cd[12];
+        int  clr = 3;
+
+        if (!q.valid) {
+            strlcpy(pct, "--", sizeof(pct));
+            strlcpy(cd, "", sizeof(cd));
+            _set_bar(_quota[k].bar, 0);
+        } else {
+            int used = (k == 0) ? q.h5 : q.d7;
+            uint32_t s = (k == 0) ? q.h5s : q.d7s;
+            uint32_t left = (s > elapsed) ? s - elapsed : 0;
+            int rem = 100 - used;
+            if (left == 0 && s > 0) rem = 100;   // 本地倒计时已到重置时间
+            snprintf(pct, sizeof(pct), "%d%%", rem);
+            if (stale)         strlcpy(cd, "stale", sizeof(cd));
+            else if (s == 0)   strlcpy(cd, "", sizeof(cd));
+            else               _fmt_left(cd, sizeof(cd), left);
+            _set_bar(_quota[k].bar, rem);
+            clr = stale ? 3 : (rem > 50 ? 0 : (rem >= 20 ? 1 : 2));
+        }
+        _set_text(_quota[k].pct, pct);
+        _set_text(_quota[k].cd, cd);
+        if (_quota[k].clr_idx != clr) {
+            _quota[k].clr_idx = clr;
+            lv_obj_set_style_bg_color(_quota[k].bar, _quota_color(clr), LV_PART_INDICATOR);
+            lv_obj_set_style_text_color(_quota[k].pct, _quota_color(clr), LV_PART_MAIN);
+        }
+    }
+}
+
+static void _update_list(int cnt) {
+    int others = cnt - 1;
+    if (others < 0) others = 0;
+    if (others > LIST_ROWS) others = LIST_ROWS;
+
+    _set_hidden(_list_hint, others > 0);
+
+    for (int i = 0; i < LIST_ROWS; i++) {
+        bool show = i < others;
+        _set_hidden(_rows[i].dot, !show);
+        _set_hidden(_rows[i].lbl, !show);
+        if (!show) continue;
+
+        const CCSession& s = ccStatus.sessions[i + 1];
+        char prog[10], age[8], buf[64];
+        if (s.tt > 0) snprintf(prog, sizeof(prog), "%u/%u", s.td, s.tt);
+        else          strlcpy(prog, "--", sizeof(prog));
+        _fmt_age(age, sizeof(age), s.age);
+        // 固定列宽：序号 名称(14) 状态(8) 进度 时间
+        snprintf(buf, sizeof(buf), "#%d %-14.14s %-8.8s %-5s %s",
+                 i + 2, s.name[0] ? s.name : s.id, s.state, prog, age);
+        _set_text(_rows[i].lbl, buf);
+
+        if (strcmp(_last_row_state[i], s.state) != 0) {
+            strlcpy(_last_row_state[i], s.state, sizeof(_last_row_state[i]));
+            lv_obj_set_style_bg_color(_rows[i].dot, _state_color(s.state), LV_PART_MAIN);
+        }
+    }
+}
+
+// ── 热刷新（每 200ms 由 app_binddata_update 在 g_data_mutex 内调用）
 void cc_screen_update(void) {
     if (!_scr) return;
-
     int cnt = ccStatus.session_count;
-
-    if (cnt != _built_count) {
-        _rebuild_list(cnt);
-    }
-
-    // 更新各行文字与颜色
-    int n = (cnt < MAX_CC_SESSIONS) ? cnt : MAX_CC_SESSIONS;
-    for (int i = 0; i < n; i++) {
-        if (!_rows[i].row) continue;
-        const char* st  = ccStatus.sessions[i].state;
-        const char* sid = ccStatus.sessions[i].id;
-
-        // 文字：LVGL v9 内部有 memcmp，相同则跳过重绘
-        char id_buf[16];
-        snprintf(id_buf, sizeof(id_buf), "#%d  %.8s", i + 1, sid);
-        lv_label_set_text(_rows[i].lbl_id, id_buf);
-        lv_label_set_text(_rows[i].lbl_state, st);
-
-        // 颜色：只在 state 变化时才调用 set_style（避免每 200ms 标脏）
-        if (strcmp(_last_row_state[i], st) != 0) {
-            strlcpy(_last_row_state[i], st, sizeof(_last_row_state[i]));
-            lv_color_t clr = _state_color(st);
-            lv_obj_set_style_bg_color(_rows[i].dot, clr, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_text_color(_rows[i].lbl_state, clr, LV_PART_MAIN | LV_STATE_DEFAULT);
-        }
-    }
-
-    // 更新底部摘要
-    if (_lbl_summary) {
-        char sum[48];
-        snprintf(sum, sizeof(sum), "%d session(s)  top: %s",
-                 ccStatus.count, ccStatus.state);
-        lv_label_set_text(_lbl_summary, sum);
-
-        // 颜色同样只在状态变化时更新
-        if (strcmp(_last_summary_state, ccStatus.state) != 0) {
-            strlcpy(_last_summary_state, ccStatus.state, sizeof(_last_summary_state));
-            lv_obj_set_style_text_color(_lbl_summary, _state_color(ccStatus.state),
-                                        LV_PART_MAIN | LV_STATE_DEFAULT);
-        }
-    }
+    if (cnt > MAX_CC_SESSIONS) cnt = MAX_CC_SESSIONS;
+    _update_card(cnt);
+    _update_quota();
+    _update_list(cnt);
 }
+
+// ════════════════════════════════════════════════════════════
+// 创建
+// ════════════════════════════════════════════════════════════
 
 lv_obj_t* cc_screen_create(void) {
     if (_scr) {
         lv_obj_delete(_scr);
         _scr = NULL;
     }
+    _init_styles();
 
     // ── 根屏幕
     _scr = lv_obj_create(NULL);
     lv_obj_add_event_cb(_scr, scr_del_cb, LV_EVENT_DELETE, NULL);
     lv_obj_set_size(_scr, SCREEN_W, SCREEN_H);
-    lv_obj_set_style_bg_color(_scr, lv_color_hex(0x00164A),
-                               LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(_scr, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_color(_scr, lv_color_hex(CLR_BG), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(_scr, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_remove_flag(_scr, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(_scr, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(_scr, back_gesture_cb, LV_EVENT_GESTURE, NULL);
 
     // ── 标题栏
-    lv_obj_t* titlebar = lv_obj_create(_scr);
-    lv_obj_set_size(titlebar, SCREEN_W, TITLE_H);
-    lv_obj_set_pos(titlebar, 0, 0);
-    lv_obj_remove_flag(titlebar, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(titlebar, lv_color_hex(0x00164A),
-                               LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(titlebar, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_border_width(titlebar, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_all(titlebar, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_radius(titlebar, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    _mk_label(_scr, &lv_font_montserrat_14, 0xFFFFFF, 4, 1, 0);
+    lv_label_set_text(lv_obj_get_child(_scr, -1), "Claude Code");
+    _lbl_mdl = _mk_label(_scr, &lv_font_montserrat_12, 0x80B0FF, 150, 2, 110);
 
-    lv_obj_t* lbl_title = lv_label_create(titlebar);
-    lv_label_set_text(lbl_title, "Claude Code Status");
-    lv_obj_set_style_text_color(lbl_title, lv_color_white(),
-                                LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_font(lbl_title, &lv_font_montserrat_14,
-                               LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_align(lbl_title, LV_ALIGN_LEFT_MID, 4, 0);
-
-    lv_obj_t* btn_back = lv_btn_create(titlebar);
+    lv_obj_t* btn_back = lv_btn_create(_scr);
+    lv_obj_add_style(btn_back, &_st_plain, LV_PART_MAIN);
     lv_obj_set_size(btn_back, 42, 14);
-    lv_obj_align(btn_back, LV_ALIGN_RIGHT_MID, -2, 0);
-    lv_obj_set_style_bg_color(btn_back, lv_color_hex(0x003080),
-                               LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(btn_back, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_radius(btn_back, 2, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_all(btn_back, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_border_width(btn_back, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_pos(btn_back, SCREEN_W - 44, 1);
+    lv_obj_set_style_bg_color(btn_back, lv_color_hex(0x003080), LV_PART_MAIN);
+    lv_obj_set_style_radius(btn_back, 2, LV_PART_MAIN);
+    lv_obj_set_style_shadow_width(btn_back, 0, LV_PART_MAIN);
     lv_obj_add_event_cb(btn_back, back_btn_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t* lbl_back = lv_label_create(btn_back);
     lv_label_set_text(lbl_back, "< Back");
-    lv_obj_set_style_text_color(lbl_back, lv_color_white(),
-                                LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_font(lbl_back, &lv_font_montserrat_12,
-                               LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(lbl_back, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_text_font(lbl_back, &lv_font_montserrat_12, LV_PART_MAIN);
     lv_obj_center(lbl_back);
+
+    // ── 焦点会话卡片
+    lv_obj_t* card = lv_obj_create(_scr);
+    lv_obj_add_style(card, &_st_plain, LV_PART_MAIN);
+    lv_obj_remove_flag(card, (lv_obj_flag_t)(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE));
+    lv_obj_add_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_pos(card, CARD_X, CARD_Y);
+    lv_obj_set_size(card, CARD_W, CARD_H);
+    lv_obj_set_style_bg_color(card, lv_color_hex(CLR_CARD), LV_PART_MAIN);
+    lv_obj_set_style_radius(card, 4, LV_PART_MAIN);
+
+    _card.dot   = _mk_dot(card, 6, 7, 10);
+    _card.name  = _mk_label(card, &ui_font_yahei14, 0xFFFFFF, 22, 3, 200);
+    _card.state = _mk_label(card, &lv_font_montserrat_14, 0xA0A0A0, 226, 3, 80);
+    lv_obj_set_style_text_align(_card.state, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
+    _card.act   = _mk_label(card, &lv_font_montserrat_12, 0xC0C8E0, 22, 23, CARD_W - 30);
+
+    lv_label_set_text(_mk_label(card, &lv_font_montserrat_12, 0xA0A0A0, 6, 43, 0), "TODO");
+    _card.todo_bar = _mk_bar(card, 44, 47, 100, 8);
+    lv_obj_set_style_bg_color(_card.todo_bar, lv_color_make(80, 160, 255), LV_PART_INDICATOR);
+    _card.todo_txt = _mk_label(card, &lv_font_montserrat_12, 0xFFFFFF, 150, 43, 44);
+
+    lv_label_set_text(_mk_label(card, &lv_font_montserrat_12, 0xA0A0A0, 198, 43, 0), "CTX");
+    _card.ctx_bar = _mk_bar(card, 228, 47, 46, 8);
+    lv_obj_set_style_bg_color(_card.ctx_bar, lv_color_make(170, 120, 255), LV_PART_INDICATOR);
+    _card.ctx_txt = _mk_label(card, &lv_font_montserrat_12, 0xFFFFFF, 278, 43, 30);
+
+    _card.meta = _mk_label(card, &lv_font_montserrat_12, 0x7080A0, 6, 63, CARD_W - 12);
+
+    // ── 额度区
+    static const char* const qtag[2] = { "5H", "7D" };
+    for (int k = 0; k < 2; k++) {
+        int y = QUOTA_Y + k * QUOTA_ROW_H;
+        lv_label_set_text(_mk_label(_scr, &lv_font_montserrat_14, 0xFFFFFF, 8, y + 2, 0), qtag[k]);
+        _quota[k].pct = _mk_label(_scr, &lv_font_montserrat_14, 0xFFFFFF, 34, y + 2, 44);
+        lv_label_set_text(_mk_label(_scr, &lv_font_montserrat_12, 0xA0A0A0, 78, y + 3, 0), "left");
+        _quota[k].bar = _mk_bar(_scr, 108, y + 6, 136, 10);
+        _quota[k].cd  = _mk_label(_scr, &lv_font_montserrat_12, 0xC0C8E0, 250, y + 3, 66);
+        lv_obj_set_style_text_align(_quota[k].cd, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
+        _quota[k].clr_idx = -1;
+    }
 
     // ── 分隔线
     lv_obj_t* div = lv_obj_create(_scr);
-    lv_obj_set_size(div, SCREEN_W, SEP_H);
-    lv_obj_set_pos(div, 0, TITLE_H);
-    lv_obj_set_style_bg_color(div, lv_color_hex(0x1E4080),
-                               LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(div, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_border_width(div, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_radius(div, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_add_style(div, &_st_plain, LV_PART_MAIN);
+    lv_obj_set_size(div, SCREEN_W, 1);
+    lv_obj_set_pos(div, 0, LIST_Y - 2);
+    lv_obj_set_style_bg_color(div, lv_color_hex(CLR_SEP), LV_PART_MAIN);
 
-    // ── session 列表容器（固定高度，垂直滚动）
+    // ── 其他会话列表（可垂直滚动）
     _list = lv_obj_create(_scr);
-    lv_obj_set_size(_list, SCREEN_W, LIST_H);
+    lv_obj_add_style(_list, &_st_plain, LV_PART_MAIN);
     lv_obj_set_pos(_list, 0, LIST_Y);
-    lv_obj_set_style_bg_color(_list, lv_color_hex(0x00164A),
-                               LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(_list, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_border_width(_list, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_radius(_list, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_all(_list, 6, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_row(_list, 6, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_flex_flow(_list, LV_FLEX_FLOW_COLUMN);
-    // 保留默认 SCROLLABLE
+    lv_obj_set_size(_list, SCREEN_W, LIST_H);
+    lv_obj_set_style_bg_color(_list, lv_color_hex(CLR_BG), LV_PART_MAIN);
+    lv_obj_set_scroll_dir(_list, LV_DIR_VER);
+    lv_obj_add_flag(_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
 
-    // ── 底部摘要栏（固定，不随列表滚动）
-    lv_obj_t* bot = lv_obj_create(_scr);
-    lv_obj_set_size(bot, SCREEN_W, BOT_H);
-    lv_obj_set_pos(bot, 0, BOT_Y);
-    lv_obj_remove_flag(bot, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(bot, lv_color_hex(0x001040),
-                               LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(bot, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_border_width(bot, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_radius(bot, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_all(bot, 2, LV_PART_MAIN | LV_STATE_DEFAULT);
+    _list_hint = _mk_label(_list, &lv_font_montserrat_12, 0x607090, 8, 4, 0);
+    lv_label_set_text(_list_hint, "No other sessions");
 
-    _lbl_summary = lv_label_create(bot);
-    lv_obj_set_style_text_font(_lbl_summary, &lv_font_montserrat_14,
-                               LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_align(_lbl_summary, LV_ALIGN_CENTER, 0, 0);
+    for (int i = 0; i < LIST_ROWS; i++) {
+        int y = i * LIST_ROW_H;
+        _rows[i].dot = _mk_dot(_list, 8, y + 5, 8);
+        _rows[i].lbl = _mk_label(_list, &lv_font_montserrat_12, 0xD0D8F0, 22, y + 2, SCREEN_W - 30);
+        lv_obj_add_flag(_rows[i].dot, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(_rows[i].lbl, LV_OBJ_FLAG_HIDDEN);
+    }
 
-    // ── 首次填充数据
-    _built_count = -1;
-    cc_screen_update();
-
+    // 不在此处读取 ccStatus（事件回调不持有 g_data_mutex）；由下一次 200ms 刷新填充
+    lv_mem_monitor_t mon;
+    lv_mem_monitor(&mon);
+    Serial.printf("[CC_SCR] 创建完成 LV_MEM: used=%u%% free=%u biggest=%u\n",
+                  (unsigned)mon.used_pct, (unsigned)mon.free_size, (unsigned)mon.free_biggest_size);
     return _scr;
 }
