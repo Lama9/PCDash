@@ -50,6 +50,7 @@ static struct {
     lv_obj_t* name;
     lv_obj_t* state;
     lv_obj_t* act;
+    lv_obj_t* todo_tag;   // "TODO" 标签（无任务时与进度条一起隐藏）
     lv_obj_t* todo_bar;
     lv_obj_t* todo_txt;
     lv_obj_t* ctx_bar;
@@ -68,9 +69,13 @@ static struct {
 // ── 其他会话列表
 static lv_obj_t* _list = NULL;
 static lv_obj_t* _list_hint = NULL;
+// 每行按列拆成独立标签，固定 x 坐标对齐（比例字体下用空格补齐无法对齐）
 static struct {
     lv_obj_t* dot;
-    lv_obj_t* lbl;
+    lv_obj_t* name;    // "#2 名称"
+    lv_obj_t* state;   // 状态（带状态色）
+    lv_obj_t* prog;    // 任务进度 "1/4" 或 "--"
+    lv_obj_t* age;     // 最近事件时间（右对齐）
 } _rows[LIST_ROWS];
 
 // ── 状态颜色缓存（避免重复 set_style）
@@ -239,6 +244,7 @@ static void _update_card(int cnt) {
         _set_text(_card.todo_txt, "");
         _set_text(_card.ctx_txt, "");
         _set_text(_card.meta, "");
+        _set_hidden(_card.todo_tag, true);
         _set_hidden(_card.todo_bar, true);
         _set_hidden(_card.ctx_bar, true);
         _set_text(_lbl_mdl, "");
@@ -270,15 +276,15 @@ static void _update_card(int cnt) {
 
     _set_text(_card.act, s.act[0] ? s.act : (ccStatus.ver >= 2 ? "-" : ""));
 
-    // TODO 进度
-    if (s.tt > 0) {
-        _set_hidden(_card.todo_bar, false);
+    // TODO 进度：无任务时整组（标签+进度条+数字）隐藏，不留孤立的 "--"
+    bool has_todo = s.tt > 0;
+    _set_hidden(_card.todo_tag, !has_todo);
+    _set_hidden(_card.todo_bar, !has_todo);
+    _set_hidden(_card.todo_txt, !has_todo);
+    if (has_todo) {
         _set_bar(_card.todo_bar, (int)s.td * 100 / s.tt);
         snprintf(buf, sizeof(buf), "%u/%u", s.td, s.tt);
         _set_text(_card.todo_txt, buf);
-    } else {
-        _set_hidden(_card.todo_bar, true);
-        _set_text(_card.todo_txt, "--");
     }
 
     // 上下文占用
@@ -344,23 +350,30 @@ static void _update_list(int cnt) {
 
     for (int i = 0; i < LIST_ROWS; i++) {
         bool show = i < others;
-        _set_hidden(_rows[i].dot, !show);
-        _set_hidden(_rows[i].lbl, !show);
+        _set_hidden(_rows[i].dot,   !show);
+        _set_hidden(_rows[i].name,  !show);
+        _set_hidden(_rows[i].state, !show);
+        _set_hidden(_rows[i].prog,  !show);
+        _set_hidden(_rows[i].age,   !show);
         if (!show) continue;
 
         const CCSession& s = ccStatus.sessions[i + 1];
-        char prog[10], age[8], buf[64];
-        if (s.tt > 0) snprintf(prog, sizeof(prog), "%u/%u", s.td, s.tt);
-        else          strlcpy(prog, "--", sizeof(prog));
-        _fmt_age(age, sizeof(age), s.age);
-        // 固定列宽：序号 名称(14) 状态(8) 进度 时间
-        snprintf(buf, sizeof(buf), "#%d %-14.14s %-8.8s %-5s %s",
-                 i + 2, s.name[0] ? s.name : s.id, s.state, prog, age);
-        _set_text(_rows[i].lbl, buf);
+        char buf[48];
+        snprintf(buf, sizeof(buf), "#%d %s", i + 2, s.name[0] ? s.name : s.id);
+        _set_text(_rows[i].name, buf);
+        _set_text(_rows[i].state, s.state);
+        if (s.tt > 0) snprintf(buf, sizeof(buf), "%u/%u", s.td, s.tt);
+        else          strlcpy(buf, "--", sizeof(buf));
+        _set_text(_rows[i].prog, buf);
+        _fmt_age(buf, sizeof(buf), s.age);
+        _set_text(_rows[i].age, buf);
 
+        // 状态色同时用于圆点与状态文字
         if (strcmp(_last_row_state[i], s.state) != 0) {
             strlcpy(_last_row_state[i], s.state, sizeof(_last_row_state[i]));
-            lv_obj_set_style_bg_color(_rows[i].dot, _state_color(s.state), LV_PART_MAIN);
+            lv_color_t c = _state_color(s.state);
+            lv_obj_set_style_bg_color(_rows[i].dot, c, LV_PART_MAIN);
+            lv_obj_set_style_text_color(_rows[i].state, c, LV_PART_MAIN);
         }
     }
 }
@@ -436,7 +449,8 @@ lv_obj_t* cc_screen_create(void) {
     lv_obj_set_style_text_align(_card.state, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
     _card.act   = _mk_label(card, &lv_font_montserrat_12, PAL_TEXT2, 22, 23, CARD_W - 30);
 
-    lv_label_set_text(_mk_label(card, &lv_font_montserrat_12, PAL_TEXT3, 6, 43, 0), "TODO");
+    _card.todo_tag = _mk_label(card, &lv_font_montserrat_12, PAL_TEXT3, 6, 43, 0);
+    lv_label_set_text(_card.todo_tag, "TODO");
     _card.todo_bar = _mk_bar(card, 44, 47, 100, 8);
     lv_obj_set_style_bg_color(_card.todo_bar, lv_color_hex(PAL_TODO), LV_PART_INDICATOR);
     _card.todo_txt = _mk_label(card, &lv_font_montserrat_12, 0xFFFFFF, 150, 43, 44);
@@ -482,10 +496,18 @@ lv_obj_t* cc_screen_create(void) {
 
     for (int i = 0; i < LIST_ROWS; i++) {
         int y = i * LIST_ROW_H;
-        _rows[i].dot = _mk_dot(_list, 8, y + 5, 8);
-        _rows[i].lbl = _mk_label(_list, &lv_font_montserrat_12, PAL_TEXT2, 22, y + 2, SCREEN_W - 30);
-        lv_obj_add_flag(_rows[i].dot, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(_rows[i].lbl, LV_OBJ_FLAG_HIDDEN);
+        // 列：圆点 x8 | 名称 x22 w130 | 状态 x158 w72 | 进度 x234 w44 | 时间 x280 w34（右对齐）
+        _rows[i].dot   = _mk_dot(_list, 8, y + 5, 8);
+        _rows[i].name  = _mk_label(_list, &lv_font_montserrat_12, PAL_TEXT2, 22,  y + 2, 130);
+        _rows[i].state = _mk_label(_list, &lv_font_montserrat_12, PAL_OFF,   158, y + 2, 72);
+        _rows[i].prog  = _mk_label(_list, &lv_font_montserrat_12, PAL_TEXT2, 234, y + 2, 44);
+        _rows[i].age   = _mk_label(_list, &lv_font_montserrat_12, PAL_TEXT3, 280, y + 2, 34);
+        lv_obj_set_style_text_align(_rows[i].age, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
+        lv_obj_add_flag(_rows[i].dot,   LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(_rows[i].name,  LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(_rows[i].state, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(_rows[i].prog,  LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(_rows[i].age,   LV_OBJ_FLAG_HIDDEN);
     }
 
     // 不在此处读取 ccStatus（事件回调不持有 g_data_mutex）；由下一次 200ms 刷新填充

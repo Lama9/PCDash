@@ -18,8 +18,9 @@
 /* ==================
  * 内存设置
  * ================== */
-/* 方案 A 无 PSRAM 时缩减至 36KB（实测占用 ~19KB），释放 28KB 连续内部 DRAM 供摄像头按需使用 */
-#define LV_MEM_SIZE (36 * 1024U)
+/* 无 PSRAM：主屏实测 ~19KB，CC 详情页叠加约 10KB（两屏同时存在），36KB 时仅剩 ~5KB 余量。
+ * 调至 44KB 留出 ~13KB 余量；摄像头启动门槛（空闲堆 ≥50KB、最大块 ≥24KB）在联网状态下仍满足 */
+#define LV_MEM_SIZE (44 * 1024U)
 
 /* 使用 LVGL 内置内存分配器 */
 #define LV_USE_STDLIB_MALLOC  LV_STDLIB_BUILTIN

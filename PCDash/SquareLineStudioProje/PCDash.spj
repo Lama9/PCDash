@@ -1547,9 +1547,9 @@
                                     "flags": 4096,
                                     "strtype": "_style/Bg_Color",
                                     "intarray": [
-                                      66,
-                                      66,
-                                      66,
+                                      90,
+                                      90,
+                                      90,
                                       255
                                     ],
                                     "InheritedType": 7
@@ -2264,9 +2264,9 @@
                                     "flags": 4096,
                                     "strtype": "_style/Bg_Color",
                                     "intarray": [
-                                      66,
-                                      66,
-                                      66,
+                                      90,
+                                      90,
+                                      90,
                                       255
                                     ],
                                     "InheritedType": 7
@@ -2981,9 +2981,9 @@
                                     "flags": 4096,
                                     "strtype": "_style/Bg_Color",
                                     "intarray": [
-                                      66,
-                                      66,
-                                      66,
+                                      90,
+                                      90,
+                                      90,
                                       255
                                     ],
                                     "InheritedType": 7
@@ -3698,9 +3698,9 @@
                                     "flags": 4096,
                                     "strtype": "_style/Bg_Color",
                                     "intarray": [
-                                      66,
-                                      66,
-                                      66,
+                                      90,
+                                      90,
+                                      90,
                                       255
                                     ],
                                     "InheritedType": 7
@@ -4391,9 +4391,9 @@
                             "flags": 4096,
                             "strtype": "_style/Bg_Color",
                             "intarray": [
-                              66,
-                              66,
-                              66,
+                              112,
+                              112,
+                              112,
                               255
                             ],
                             "InheritedType": 7
@@ -4935,9 +4935,9 @@
                                     "flags": 4096,
                                     "strtype": "_style/Bg_Color",
                                     "intarray": [
-                                      66,
-                                      66,
-                                      66,
+                                      90,
+                                      90,
+                                      90,
                                       255
                                     ],
                                     "InheritedType": 7
@@ -5652,9 +5652,9 @@
                                     "flags": 4096,
                                     "strtype": "_style/Bg_Color",
                                     "intarray": [
-                                      66,
-                                      66,
-                                      66,
+                                      90,
+                                      90,
+                                      90,
                                       255
                                     ],
                                     "InheritedType": 7
@@ -6369,9 +6369,9 @@
                                     "flags": 4096,
                                     "strtype": "_style/Bg_Color",
                                     "intarray": [
-                                      66,
-                                      66,
-                                      66,
+                                      90,
+                                      90,
+                                      90,
                                       255
                                     ],
                                     "InheritedType": 7
@@ -7086,9 +7086,9 @@
                                     "flags": 4096,
                                     "strtype": "_style/Bg_Color",
                                     "intarray": [
-                                      66,
-                                      66,
-                                      66,
+                                      90,
+                                      90,
+                                      90,
                                       255
                                     ],
                                     "InheritedType": 7
@@ -7951,9 +7951,9 @@
                         "flags": 4096,
                         "strtype": "_style/Bg_Color",
                         "intarray": [
-                          66,
-                          66,
-                          66,
+                          112,
+                          112,
+                          112,
                           255
                         ],
                         "InheritedType": 7
@@ -9497,9 +9497,9 @@
                             "flags": 4096,
                             "strtype": "_style/Bg_Color",
                             "intarray": [
-                              66,
-                              66,
-                              66,
+                              112,
+                              112,
+                              112,
                               255
                             ],
                             "InheritedType": 7
@@ -10898,9 +10898,9 @@
                                     "flags": 4096,
                                     "strtype": "_style/Text_Color",
                                     "intarray": [
-                                      128,
-                                      128,
-                                      128,
+                                      255,
+                                      255,
+                                      255,
                                       255
                                     ],
                                     "InheritedType": 7
@@ -11052,9 +11052,9 @@
                                 "flags": 4096,
                                 "strtype": "_style/Bg_Color",
                                 "intarray": [
-                                  0,
-                                  255,
-                                  0,
+                                  80,
+                                  80,
+                                  80,
                                   255
                                 ],
                                 "InheritedType": 7
@@ -11064,9 +11064,9 @@
                                 "flags": 4096,
                                 "strtype": "_style/Text_Color",
                                 "intarray": [
-                                  128,
-                                  128,
-                                  128,
+                                  255,
+                                  255,
+                                  255,
                                   255
                                 ],
                                 "InheritedType": 7
@@ -11738,9 +11738,9 @@
                             "flags": 4096,
                             "strtype": "_style/Bg_Color",
                             "intarray": [
-                              66,
-                              66,
-                              66,
+                              112,
+                              112,
+                              112,
                               255
                             ],
                             "InheritedType": 7
@@ -11911,9 +11911,9 @@
                             "flags": 4096,
                             "strtype": "_style/Bg_Color",
                             "intarray": [
-                              66,
-                              66,
-                              66,
+                              112,
+                              112,
+                              112,
                               255
                             ],
                             "InheritedType": 7
@@ -12303,7 +12303,7 @@
     "separate_screen_save": false,
     "hierarchy_state_save": false,
     "reverse_event_order": false,
-    "backup_cnt": 61,
+    "backup_cnt": 66,
     "autosave_cnt": 0,
     "group_color_cnt": 0,
     "imagebytearrayprefix": null,
