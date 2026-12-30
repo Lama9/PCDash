@@ -11,6 +11,7 @@
 #include <lvgl.h>
 #include <TFT_eSPI.h>
 #include "../config.h"
+#include "../screenshot.h"
 
 /* 外部 TFT 对象（在 PCDash.ino 中定义） */
 extern TFT_eSPI tft;
@@ -43,6 +44,9 @@ static void disp_flush_cb(lv_display_t *display,
     /* px_map 是 lv_color_t 数组，RGB565 格式，直接推送 */
     tft.pushColors((uint16_t *)px_map, w * h, true);
     tft.endWrite();
+
+    /* 截图进行中时把本条像素转发给截图输出端（未截图时立即返回） */
+    screenshot_flush_tap(area, px_map);
 
     /* 通知 LVGL 当前 flush 已完成，可继续渲染下一帧 */
     lv_display_flush_ready(display);

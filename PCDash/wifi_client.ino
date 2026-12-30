@@ -531,6 +531,31 @@ void wifi_handleCommand(const String &cmd) {
     }
     Serial.flush();
   }
+  // SHOT — 串口截屏（RLE565 + Base64 + CRC32，PC 端用 Tools\screenshot\pcdash_shot.py 接收）
+  else if (cmd.equalsIgnoreCase("SHOT") || cmd.equalsIgnoreCase("SHOT PC")) {
+    screenshot_serial();
+  }
+  // SCREEN:CC / SCREEN:MAIN — 远程切换屏幕（便于截图调试 CC 详情页）
+  else if (cmd.length() >= 7 && cmd.substring(0, 7).equalsIgnoreCase("SCREEN:")) {
+    String val = cmd.substring(7);
+    val.trim();
+    extern lv_obj_t* cc_screen_create(void);
+    if (val.equalsIgnoreCase("CC")) {
+      // 已在 CC 页时不重建（cc_screen_create 会删除旧屏，不能删除正在显示的屏幕）
+      if (lv_screen_active() == ui_scrmain) {
+        lv_obj_t* scr = cc_screen_create();
+        if (scr) lv_screen_load_anim(scr, LV_SCR_LOAD_ANIM_NONE, 0, 0, false);
+      }
+      Serial.println("[CMD] SCREEN OK: CC 详情页");
+    } else if (val.equalsIgnoreCase("MAIN")) {
+      // 从 CC 页返回时自动删除 CC 屏（与返回按钮行为一致）
+      bool fromCC = lv_screen_active() != ui_scrmain;
+      lv_screen_load_anim(ui_scrmain, LV_SCR_LOAD_ANIM_NONE, 0, 0, fromCC);
+      Serial.println("[CMD] SCREEN OK: 主屏");
+    } else {
+      Serial.println("[CMD] SCREEN 格式错误，应为 SCREEN:CC / SCREEN:MAIN");
+    }
+  }
   // HELP / ? — 打印配置命令说明
   else if (cmd.equalsIgnoreCase("HELP") || cmd.equals("?")) {
     Serial.println("\n====== PCDash 串口配置命令帮助 ======");
@@ -551,6 +576,8 @@ void wifi_handleCommand(const String &cmd) {
     Serial.println("  PLAY:OK/BUSY/ALARM|编号  - 手动触发场景抽签试听或直接点播指定编号 MP3 (如 PLAY:102)");
     Serial.println("  TEST:MP3                 - 专用 CX-SP5T 硬件串口双向通信诊断");
     Serial.println("  CAM:ON/OFF/STATUS        - 按需开启/关闭摄像头或查看 Web 摄像头状态");
+    Serial.println("  SHOT                     - 截屏并经串口发送 (Tools\\screenshot\\pcdash_shot.py 接收；WiFi 下也可访问 /screenshot.bmp)");
+    Serial.println("  SCREEN:CC / SCREEN:MAIN  - 远程切换到 CC 详情页 / 主屏");
     Serial.println("  HELP                     - 打印此配置命令帮助说明");
     Serial.println("  注: 直接发送以 '{' 开头的 JSON 数据帧将通过串口直推通道解析上屏");
     Serial.println("=====================================\n");

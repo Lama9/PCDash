@@ -20,6 +20,7 @@
 #include "config.h"
 #include "data_model.h"
 #include "camera_server.h"
+#include "screenshot.h"
 
 extern AppState app;
 extern bool wifi_isConnected();
@@ -1108,6 +1109,7 @@ void camera_server_start_httpd(void) {
     _register_uri("/api/camera/af",      HTTP_POST, _af_handler);
     _register_uri("/api/camera/capture", HTTP_GET,  _capture_handler);
     _register_uri("/api/camera/control", HTTP_GET,  _control_handler);
+    _register_uri("/screenshot.bmp",     HTTP_GET,  screenshot_http_handler);   // 屏幕截图
 
     Serial.printf("[CAM] Web 控制页已就绪: http://%s/ (按需待机，未开启摄像头)\n",
                   WiFi.localIP().toString().c_str());

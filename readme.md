@@ -1,6 +1,10 @@
 # PCDash — 桌面 PC 实时监控屏幕
 
 > **变更记录**  
+> 日期：2026-12-30  
+> 修改模型：Claude Opus 5.5  
+> 变更内容：新增屏幕截图（`/screenshot.bmp` 与 `SHOT` 串口指令、`Tools\screenshot\pcdash_shot.py`）及 `SCREEN:CC/MAIN` 远程切屏；CC 详情页显示会话名/动作/任务进度/上下文与 5H/7D 额度用量。  
+>
 > 日期：2026-12-21  
 > 修改模型：Google Gemini (High)  
 > 变更内容：新增按需启停轻量级 Web 摄像头功能（方案 A：零改线、单端口 80 控制页 + 串行抓拍、3 分钟空闲自动休眠、`LEDC_TIMER_3/CH_7` 隔离、`MODE 3` 互斥保护、DHT11/背景下载运行期避让）及 `CAM:ON/OFF/STATUS` 串口指令。
@@ -299,6 +303,8 @@ Windows 下需借助 [LibreHardwareMonitor](https://github.com/LibreHardwareMoni
 | **PLAY** | `PLAY:OK/BUSY/ALARM` 或 `编号` | `PLAY:OK` / `PLAY:102` | 按当前语音设置触发场景抽签试听，或直接点播指定 5 位文件名曲目 |
 | **TEST:MP3** | `TEST:MP3` | `TEST:MP3` | CX-SP5T 模块专属硬件双向通信诊断与抓包测试 |
 | **CAM** | `CAM:ON/OFF/STATUS` | `CAM:ON` | 按需开启/关闭摄像头（支持 `1`/`0`）或打印 Web 摄像头状态与访问地址 |
+| **SHOT** | `SHOT` | `SHOT` | 串口截屏（RLE565 + Base64 + CRC32），用 `Tools\screenshot\pcdash_shot.py --port COMx` 接收保存为 PNG；WiFi 下也可直接访问 `http://<ESP_IP>/screenshot.bmp` |
+| **SCREEN** | `SCREEN:CC/MAIN` | `SCREEN:CC` | 远程切换到 CC 详情页 / 主屏（便于截图调试） |
 | **HELP** | `HELP` | `HELP` | 在串口打印所有配置命令的详细使用帮助（只打印说明，不修改配置） |
 
 > **说明：**

@@ -14,6 +14,7 @@
 #include "config.h"
 #include "data_model.h"
 #include "camera_server.h"
+#include "screenshot.h"
 #include "ui/ui.h"
 #include "drivers/lv_port_disp.h"
 #include "drivers/lv_port_indev.h"
@@ -174,6 +175,9 @@ void loop() {
         last_clock = now;
         app_binddata_tick_clock();
     }
+
+    // ── HTTP 截图请求（在 LVGL 线程内整屏重绘采集）──────────
+    screenshot_service();
 
     // ── LVGL 事件处理 + 增量渲染 ────────────────────────────
     lv_timer_handler();
