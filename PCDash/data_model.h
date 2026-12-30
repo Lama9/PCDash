@@ -77,7 +77,7 @@ struct CCSession {
   char id[10];     // session_id 前 8 位
   char state[12];  // alarm/error/busy/thinking/success/off/unknown
   // ── v2 新增（旧服务端不下发时保持默认值）
-  char     name[32];  // 会话名（UTF-8，服务端保证 ≤31 字节）
+  char     name[48];  // 会话名（UTF-8，可含中文，服务端保证 ≤47 字节且字符都在 font_cjk14 内）
   char     act[32];   // 当前动作，如 "Edit app.cpp"
   char     mdl[12];   // 模型名，如 "Opus 5.5"
   int8_t   ctx;       // 上下文占用 %，-1=未知

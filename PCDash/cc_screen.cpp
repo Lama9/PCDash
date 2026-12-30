@@ -21,6 +21,9 @@
 #include "config.h"
 #include "ui_palette.h"
 
+// 会话名/动作用中文字库（GB2312 一级 + ASCII，14px 2bpp，Tools\fonts\gen_cjk_font.ps1 生成）
+LV_FONT_DECLARE(font_cjk14);
+
 extern CCStatus ccStatus;
 
 // ── 布局常量
@@ -172,7 +175,8 @@ static lv_obj_t* _mk_label(lv_obj_t* parent, const lv_font_t* font, uint32_t clr
     lv_obj_set_style_text_color(l, lv_color_hex(clr), LV_PART_MAIN);
     lv_obj_set_pos(l, x, y);
     if (w > 0) {
-        lv_obj_set_width(l, w);
+        // LONG_DOT 只在高度固定时生效：高度设为单行，超宽文字显示省略号而不是换行溢出到下一行
+        lv_obj_set_size(l, w, lv_font_get_line_height(font));
         lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
     }
     lv_label_set_text(l, "");
@@ -444,10 +448,10 @@ lv_obj_t* cc_screen_create(void) {
     lv_obj_set_style_radius(card, 4, LV_PART_MAIN);
 
     _card.dot   = _mk_dot(card, 6, 7, 10);
-    _card.name  = _mk_label(card, &ui_font_yahei14, 0xFFFFFF, 22, 3, 200);
+    _card.name  = _mk_label(card, &font_cjk14, 0xFFFFFF, 22, 2, 200);
     _card.state = _mk_label(card, &lv_font_montserrat_14, PAL_OFF, 226, 3, 80);
     lv_obj_set_style_text_align(_card.state, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
-    _card.act   = _mk_label(card, &lv_font_montserrat_12, PAL_TEXT2, 22, 23, CARD_W - 30);
+    _card.act   = _mk_label(card, &font_cjk14, PAL_TEXT2, 22, 22, CARD_W - 30);
 
     _card.todo_tag = _mk_label(card, &lv_font_montserrat_12, PAL_TEXT3, 6, 43, 0);
     lv_label_set_text(_card.todo_tag, "TODO");
@@ -498,7 +502,7 @@ lv_obj_t* cc_screen_create(void) {
         int y = i * LIST_ROW_H;
         // 列：圆点 x8 | 名称 x22 w130 | 状态 x158 w72 | 进度 x234 w44 | 时间 x280 w34（右对齐）
         _rows[i].dot   = _mk_dot(_list, 8, y + 5, 8);
-        _rows[i].name  = _mk_label(_list, &lv_font_montserrat_12, PAL_TEXT2, 22,  y + 2, 130);
+        _rows[i].name  = _mk_label(_list, &font_cjk14, PAL_TEXT2, 22,  y, 130);
         _rows[i].state = _mk_label(_list, &lv_font_montserrat_12, PAL_OFF,   158, y + 2, 72);
         _rows[i].prog  = _mk_label(_list, &lv_font_montserrat_12, PAL_TEXT2, 234, y + 2, 44);
         _rows[i].age   = _mk_label(_list, &lv_font_montserrat_12, PAL_TEXT3, 280, y + 2, 34);

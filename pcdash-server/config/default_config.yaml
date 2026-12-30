@@ -34,7 +34,8 @@ weather:
 
 cc:
   spool_dir: ""             # statusLine 落盘目录，留空 = %LOCALAPPDATA%\PCDash\cc
-  name_ascii_only: true     # 会话名含非 ASCII 时退回项目目录名（ESP 中文字库就绪后改为 false）
+  name_charset: "cjk14_charset.txt"  # ESP 字库字符集（相对 config 目录）；会话名按此过滤，留空则退回 ASCII 模式
+  name_ascii_only: false    # 仅在 name_charset 为空/读取失败时生效：含非 ASCII 退回项目目录名
   scan_interval: 2          # 采集间隔 (秒)
   transcript_max_read: 2097152  # 每轮单个 transcript 最多增量读取字节数
   show_action: true         # 是否向 ESP 下发当前动作（工具名+文件名/命令片段）

@@ -18,6 +18,10 @@ logger = logging.getLogger(__name__)
 
 _SPOOL_MAX_AGE = 8 * 3600       # spool 文件超过 8 小时未更新则删除
 _TRANSCRIPT_IDLE = 8 * 3600     # transcript 超过 8 小时未登记则停止跟踪
+NAME_MAX_BYTES = 47             # 会话名上限（ESP CCSession.name[48]）
+ACT_MAX_BYTES = 31              # 当前动作上限（ESP CCSession.act[32]）
+_UNSUPPORTED = "·"              # 字库外字符的替代符（本身在字符集内）
+_CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
 
 
 def safe_utf8(s, max_bytes: int) -> str:
@@ -29,10 +33,6 @@ def safe_utf8(s, max_bytes: int) -> str:
     if len(b) <= max_bytes:
         return s
     return b[:max_bytes].decode("utf-8", errors="ignore")
-
-
-def _is_ascii(s: str) -> bool:
-    return all(ord(c) < 128 for c in s)
 
 
 class _TranscriptState:
@@ -60,7 +60,10 @@ class CCInfoCollector:
             base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
             spool = os.path.join(base, "PCDash", "cc")
         self._spool_dir = spool
-        self._ascii_only = bool(cfg.get("name_ascii_only", True))
+        self._ascii_only = bool(cfg.get("name_ascii_only", False))
+        self._charset = self._load_charset(cfg.get("name_charset", ""))
+        if self._charset is None and not self._ascii_only:
+            self._ascii_only = True   # 没有字符集时只能保证 ASCII 可显示
         self._interval = max(1, int(cfg.get("scan_interval", 2)))
         self._max_read = max(65536, int(cfg.get("transcript_max_read", 2 * 1024 * 1024)))
 
@@ -69,6 +72,39 @@ class CCInfoCollector:
         self._quota: dict | None = None           # {h5, h5r, d7, d7r, ts}
         self._transcripts: dict[str, _TranscriptState] = {}   # session_id → 状态
         self._stop = threading.Event()
+
+    @staticmethod
+    def _load_charset(name: str) -> set | None:
+        """读取 ESP 字库字符集清单（相对路径基于 config 目录）；失败返回 None"""
+        name = (name or "").strip()
+        if not name:
+            return None
+        path = Path(name) if Path(name).is_absolute() else _CONFIG_DIR / name
+        try:
+            chars = set(path.read_text(encoding="utf-8").rstrip("\r\n"))
+            logger.info("CC 会话名字符集: %s（%d 字）", path, len(chars))
+            return chars
+        except OSError as e:
+            logger.warning("CC 会话名字符集读取失败，退回 ASCII 模式: %s", e)
+            return None
+
+    def filter_text(self, s: str) -> str:
+        """把文本限制在 ESP 能显示的字符内：字库外的字符（连续的合并为一个）替换为 '·'"""
+        s = " ".join((s or "").split())
+        ok = (lambda c: c in self._charset) if self._charset is not None else (lambda c: ord(c) < 128)
+        out, prev_bad = [], False
+        for c in s:
+            if ok(c):
+                out.append(c)
+                prev_bad = False
+            elif not prev_bad:
+                out.append(_UNSUPPORTED if self._charset is not None else "")
+                prev_bad = True
+        return "".join(out).strip(" ·-_")
+
+    def filter_act(self, s: str) -> str:
+        """当前动作文本：按字库过滤并截断"""
+        return safe_utf8(self.filter_text(s), ACT_MAX_BYTES)
 
     # ── 对外接口（线程安全）────────────────────────────────────
     def note_transcript(self, session_id: str, path: str) -> None:
@@ -194,18 +230,15 @@ class CCInfoCollector:
             self.note_transcript(sid, path)
 
     def _pick_name(self, raw: dict) -> str:
-        """会话名：session_name → 项目目录名；ASCII 模式下含非 ASCII 字符则退回目录名"""
+        """会话名：session_name → 项目目录名 → CC-<ID>，均按 ESP 字库字符集过滤
+        过滤后有效字符少于 2 个视为不可用，取下一候选"""
         ws = raw.get("workspace") or {}
         proj = ws.get("project_dir") or raw.get("cwd") or ""
-        fallback = Path(proj).name if proj else "CC"
-        name = (raw.get("session_name") or "").strip()
-        if not name or (self._ascii_only and not _is_ascii(name)):
-            name = fallback
-        if self._ascii_only and not _is_ascii(name):
-            # 目录名本身含中文：剔除非 ASCII 字符，全被剔除则用会话 ID 前缀
-            name = "".join(c for c in name if ord(c) < 128).strip(" -_") \
-                or "CC-" + str(raw.get("session_id", ""))[:4]
-        return safe_utf8(name, 31)
+        for cand in (raw.get("session_name") or "", Path(proj).name if proj else ""):
+            name = self.filter_text(cand)
+            if len(name.replace(_UNSUPPORTED, "").replace(" ", "")) >= 2:
+                return safe_utf8(name, NAME_MAX_BYTES)
+        return "CC-" + str(raw.get("session_id", ""))[:4]
 
     @staticmethod
     def _ctx(raw: dict) -> int:

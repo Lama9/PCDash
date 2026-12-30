@@ -50,7 +50,7 @@ def _cc_active_sorted(now: float) -> list:
 
 def _cc_build(now: float) -> dict:
     """组装下发给 ESP 的 cc 对象（v2，向后兼容 v1 字段）"""
-    from collector.cc_info import safe_utf8
+    from collector.cc_info import safe_utf8, NAME_MAX_BYTES
     with _lock:
         sorted_sessions = [(sid, dict(s)) for sid, s in _cc_active_sorted(now)]
 
@@ -59,8 +59,9 @@ def _cc_build(now: float) -> dict:
         item = {"id": sid[:8], "state": s["state"]}
         if _cc_info is not None:
             det = _cc_info.get_session(sid)
-            item["name"] = det.get("name") or safe_utf8(s.get("label") or "CC", 31)
-            item["act"]  = safe_utf8(s.get("act", ""), 31) if _cc_show_action else ""
+            item["name"] = det.get("name") or safe_utf8(_cc_info.filter_text(s.get("label") or "") or "CC",
+                                                        NAME_MAX_BYTES)
+            item["act"]  = _cc_info.filter_act(s.get("act", "")) if _cc_show_action else ""
             item["mdl"]  = det.get("mdl", "")
             item["ctx"]  = det.get("ctx", -1)
             item["td"]   = det.get("td", 0)
