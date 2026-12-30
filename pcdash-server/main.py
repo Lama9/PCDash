@@ -20,7 +20,8 @@ from collector.system_info import SystemCollector
 from collector.gpu_info import init_gpu, collect_gpu, shutdown_gpu
 from collector.weather_info import WeatherCollector
 from collector.lunar_info import get_lunar
-from transport.http_server import start_server, update_data, set_background, get_bg_hash
+from collector.cc_info import CCInfoCollector
+from transport.http_server import start_server, update_data, set_background, get_bg_hash, set_cc_info
 from transport.serial_sender import SerialSender
 
 # 日志配置
@@ -152,6 +153,12 @@ def _start_services(cfg: dict) -> SerialSender:
     """启动 HTTP 和串口服务"""
     # HTTP 服务
     if cfg.get("wifi", {}).get("enabled", True):
+        # CC 详情采集（会话名/模型/上下文/任务进度/额度），仅服务 HTTP 通道
+        cc_cfg = cfg.get("cc", {}) or {}
+        cc_info = CCInfoCollector(cc_cfg)
+        cc_info.start()
+        set_cc_info(cc_info, bool(cc_cfg.get("show_action", True)))
+
         host = cfg["wifi"].get("host", "0.0.0.0")
         port = cfg["wifi"].get("port", 8266)
         start_server(host, port)
