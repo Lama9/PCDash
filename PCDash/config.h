@@ -37,6 +37,30 @@
 #define PIN_MP3_TX        35   // 模式 5: 串口 MP3 TX (连接到模块 RX)
 #define PIN_MP3_RX        36   // 模式 5: 串口 MP3 RX (连接到模块 TX)
 
+// ======== 摄像头引脚（ESP32-S3-CAM 核心板 FPC 座，同 ESP32S3_EYE）========
+#define CAM_PIN_PWDN           -1
+#define CAM_PIN_RESET          -1
+#define CAM_PIN_XCLK           15
+#define CAM_PIN_SIOD           4
+#define CAM_PIN_SIOC           5
+#define CAM_PIN_Y2             11
+#define CAM_PIN_Y3             9
+#define CAM_PIN_Y4             8
+#define CAM_PIN_Y5             10
+#define CAM_PIN_Y6             12
+#define CAM_PIN_Y7             18
+#define CAM_PIN_Y8             17
+#define CAM_PIN_Y9             16
+#define CAM_PIN_VSYNC          6
+#define CAM_PIN_HREF           7
+#define CAM_PIN_PCLK           13   // 注意：MODE 3 (PIN_I2S_DIN_M3=13) 与此引脚互斥
+
+// ======== 按需 Web 摄像头服务参数 ========
+#define CAM_HTTP_PORT          80        // 轻量控制与单帧抓拍服务端口
+#define CAM_IDLE_TIMEOUT_MS    180000UL  // 3 分钟无网页访问自动关闭摄像头并释放内存
+#define CAM_MIN_FREE_HEAP_DRAM 50000U    // 无 PSRAM 模式下开启摄像头最低空闲堆门槛
+#define CAM_MIN_MAX_BLK_DRAM   24000U    // 无 PSRAM 模式下开启摄像头最低最大连续块门槛
+
 // ======== 串口 MP3 语音包编号段定义 (TF 卡根目录 5 位命名) ========
 #define MP3_BEEP_SUCCESS        1    // 防社死极简成功音: 00001.mp3
 #define MP3_BEEP_BUSY           2    // 防社死极简工作音: 00002.mp3

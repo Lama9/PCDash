@@ -1,4 +1,5 @@
 // wifi_client.ino — WiFi 连接、HTTP 轮询多 PC
+#include "camera_server.h"
 
 extern CCStatus ccStatus;
 extern AppState app;
@@ -291,6 +292,10 @@ void wifi_handleCommand(const String &cmd) {
       Serial.println("  状态: 无效");
     }
 
+    // 摄像头
+    Serial.println("------ 摄像头 ------");
+    camera_server_print_status();
+
     // 内存
     Serial.println("------ 内存 ------");
     Serial.printf("  ESP堆: free=%u max_block=%u\n",
@@ -503,6 +508,29 @@ void wifi_handleCommand(const String &cmd) {
     }
     Serial.flush();
   }
+  // CAM:ON/OFF/STATUS — 按需 Web 摄像头控制
+  else if (cmd.length() >= 4 && cmd.substring(0, 4).equalsIgnoreCase("CAM:")) {
+    String val = cmd.substring(4);
+    val.trim();
+    if (val.equalsIgnoreCase("ON") || val.equalsIgnoreCase("1")) {
+      char errMsg[96] = "";
+      if (camera_server_start_cam(errMsg, sizeof(errMsg))) {
+        Serial.printf("[CMD] CAM OK: 摄像头已开启，访问 http://%s/\n",
+                      wifiConnected ? WiFi.localIP().toString().c_str() : "<等待WiFi>");
+      } else {
+        Serial.printf("[CMD] CAM 失败: %s\n", errMsg);
+      }
+    } else if (val.equalsIgnoreCase("OFF") || val.equalsIgnoreCase("0")) {
+      camera_server_stop_cam("串口指令关闭");
+      Serial.println("[CMD] CAM OK: 摄像头已关闭");
+    } else if (val.equalsIgnoreCase("STATUS")) {
+      Serial.println("------ 摄像头 ------");
+      camera_server_print_status();
+    } else {
+      Serial.println("[CMD] CAM 格式错误，应为 CAM:ON / CAM:OFF / CAM:STATUS");
+    }
+    Serial.flush();
+  }
   // HELP / ? — 打印配置命令说明
   else if (cmd.equalsIgnoreCase("HELP") || cmd.equals("?")) {
     Serial.println("\n====== PCDash 串口配置命令帮助 ======");
@@ -522,6 +550,7 @@ void wifi_handleCommand(const String &cmd) {
     Serial.println("  VOICECOUNT:ok,busy,alarm - 设置各场景 MP3 语音总数 (默认 8,8,8，写入 EEPROM)");
     Serial.println("  PLAY:OK/BUSY/ALARM|编号  - 手动触发场景抽签试听或直接点播指定编号 MP3 (如 PLAY:102)");
     Serial.println("  TEST:MP3                 - 专用 CX-SP5T 硬件串口双向通信诊断");
+    Serial.println("  CAM:ON/OFF/STATUS        - 按需开启/关闭摄像头或查看 Web 摄像头状态");
     Serial.println("  HELP                     - 打印此配置命令帮助说明");
     Serial.println("  注: 直接发送以 '{' 开头的 JSON 数据帧将通过串口直推通道解析上屏");
     Serial.println("=====================================\n");

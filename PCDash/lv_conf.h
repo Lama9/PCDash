@@ -18,8 +18,8 @@
 /* ==================
  * 内存设置
  * ================== */
-/* LVGL 内部堆大小（ESP32-S3 有 PSRAM，可调大；无 PSRAM 时建议 48KB） */
-#define LV_MEM_SIZE (64 * 1024U)
+/* 方案 A 无 PSRAM 时缩减至 36KB（实测占用 ~19KB），释放 28KB 连续内部 DRAM 供摄像头按需使用 */
+#define LV_MEM_SIZE (36 * 1024U)
 
 /* 使用 LVGL 内置内存分配器 */
 #define LV_USE_STDLIB_MALLOC  LV_STDLIB_BUILTIN

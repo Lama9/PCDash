@@ -1,9 +1,9 @@
 # PCDash — 桌面 PC 实时监控屏幕
 
 > **变更记录**  
-> 日期：2026-11-27  
-> 修改模型：Gemini  
-> 变更内容：新增模式 5 多方言 TTS 语音包随机播报、`VOICE:` 防社死开关、`VOICECOUNT:` 与增强版 `PLAY:` 串口指令。
+> 日期：2026-12-21  
+> 修改模型：Google Gemini (High)  
+> 变更内容：新增按需启停轻量级 Web 摄像头功能（方案 A：零改线、单端口 80 控制页 + 串行抓拍、3 分钟空闲自动休眠、`LEDC_TIMER_3/CH_7` 隔离、`MODE 3` 互斥保护、DHT11/背景下载运行期避让）及 `CAM:ON/OFF/STATUS` 串口指令。
 
 基于 ESP 系列 MCU + TFT 彩色显示屏的桌面硬件监控小组件。通过 WiFi 或 USB 串口与 PC 端 Python 服务通信，实时展示 CPU、内存、磁盘、网络、GPU、时钟、农历和天气信息。
 
@@ -20,6 +20,7 @@
 - **实时时钟：** WiFi 模式下 ESP 自主通过 NTP 同步时间（每 30 分钟），**无 WiFi 时自动回退到 PC 串口下发时间**
 - **完整农历信息：** PC 端离线计算干支年月日、农历月日、节气，无需 API
 - **Claude Code 状态感知：** 通过 CC Hooks 实时捕获 Claude Code 工作状态（thinking / busy / alarm / error / success / idle / off），三色 LED（GPIO38 红 / GPIO39 黄 / GPIO40 绿）+ 屏幕 CC 状态按钮 + 滑动详情页面联动展示；支持最多 6 个 CC 会话并发，按优先级聚合；LED 颜色：红=alarm/error，黄=busy/thinking，绿=success/idle
+- **按需 Web 摄像头（方案 A 零改线）：** WiFi 连接后在 `http://<ESP_IP>/` 提供极简深色响应式控制页，默认不初始化摄像头（0 额外帧缓冲/带宽/发热）；仅在网页点击「开启摄像头」或串口 `CAM:ON` 时按需初始化（`LEDC_TIMER_3/CH_7` 隔离），支持 2/4/6 FPS 串行抓拍、单帧保存、画质/分辨率/翻转/镜像/亮度调节、3 分钟闲置自动休眠释放资源，与 `MODE 3` 硬件互斥；无 PSRAM 下最高限制 `QVGA (320×240)`，未来开启 PSRAM 后自动解锁 `VGA/SVGA` 双缓冲
 - **Windows 托盘运行：** PC 端后台静默运行，任务栏图标管理
 - **Linux systemd 服务：** Linux 平台开机自启服务
 
@@ -297,6 +298,7 @@ Windows 下需借助 [LibreHardwareMonitor](https://github.com/LibreHardwareMoni
 | **VOICECOUNT** | `VOICECOUNT:ok,busy,alarm` | `VOICECOUNT:8,8,8` | 配置模式 5 各场景 MP3 语音总条数（`1~99`），写入 EEPROM 并重置洗牌队列 |
 | **PLAY** | `PLAY:OK/BUSY/ALARM` 或 `编号` | `PLAY:OK` / `PLAY:102` | 按当前语音设置触发场景抽签试听，或直接点播指定 5 位文件名曲目 |
 | **TEST:MP3** | `TEST:MP3` | `TEST:MP3` | CX-SP5T 模块专属硬件双向通信诊断与抓包测试 |
+| **CAM** | `CAM:ON/OFF/STATUS` | `CAM:ON` | 按需开启/关闭摄像头（支持 `1`/`0`）或打印 Web 摄像头状态与访问地址 |
 | **HELP** | `HELP` | `HELP` | 在串口打印所有配置命令的详细使用帮助（只打印说明，不修改配置） |
 
 > **说明：**

@@ -1,4 +1,5 @@
 // bg_loader.ino — 背景图下载（WiFi HTTP）、FFat 缓存、JPEG 渲染
+#include "camera_server.h"
 
 // settings.ino 中定义的变量（字母序排在本文件之后，需显式声明）
 extern char     pc_ips[MAX_PC_COUNT][16];
@@ -74,6 +75,8 @@ void bg_drawBackground() {
 void bg_checkAndDownload(const char* ip, uint16_t port, const char* newHash) {
   if (!_spiffsReady) return;
   if (!wifi_isConnected()) return;
+  // 摄像头运行时暂停背景图下载，防止无 PSRAM 下大缓冲分配与摄像头争抢 DRAM
+  if (camera_server_is_cam_active()) return;
 
   // 服务端禁用背景（空哈希）→ 清除本地缓存并重绘
   if (!newHash || newHash[0] == '\0') {

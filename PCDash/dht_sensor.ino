@@ -9,6 +9,7 @@
 #include "sensor_dhtxx.h"
 #include "config.h"
 #include "data_model.h"
+#include "camera_server.h"
 
 extern AppState app;
 
@@ -33,6 +34,9 @@ void dht_sensor_setup(void) {
 }
 
 void dht_sensor_poll(void) {
+    // 摄像头运行时临时避让，避免 8ms 临界区关中断干扰摄像头 DMA
+    if (camera_server_is_cam_active()) return;
+
     const unsigned long now = millis();
     if ((long)(now - s_nextMs) < 0) return;
 

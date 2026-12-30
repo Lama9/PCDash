@@ -2,6 +2,7 @@
 
 #include "config.h"
 #include "data_model.h"
+#include "camera_server.h"
 #include <ESP_I2S.h>
 #include <esp_random.h>
 #include <esp_system.h>
@@ -375,6 +376,11 @@ void audio_driver_switchMode(uint8_t new_mode) {
     // 2. 更新状态并持久化
     app.hardwareMode = new_mode;
     settings_saveHardwareMode(new_mode);
+
+    // 切换到 MODE 3 会占用 GPIO13 (CAM_PCLK)，必须先关闭摄像头释放硬件引脚
+    if (new_mode == HW_MODE_I2S_LEGACY && camera_server_is_cam_active()) {
+        camera_server_stop_cam("切换至MODE 3释放GPIO13");
+    }
 
     // 3. 重新初始化灯光引脚（模式4 WS2812 vs 模式1/2/3/5分立LED）
     cc_led_setup();
