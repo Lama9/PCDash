@@ -218,10 +218,10 @@ void wifi_handleCommand(const String &cmd) {
     static const char* hwModeDescs[] = {
       "",
       "模式1: 现有无声 (3色LED: 38/39/40, CAM完好)",
-      "模式2: 蜂鸣器 (PWM:35, 3色LED: 38/39/40, CAM完好)",
-      "模式3: I2S功放 (BCLK:35, LRC:36, DIN:13, 3色LED, CAM占用)",
-      "模式4: I2S功放+单线灯 (BCLK:35, LRC:36, DIN:39, WS2812:38, CAM完好)",
-      "模式5: 串口MP3 (TX:35, RX:36, 3色LED: 38/39/40, CAM完好)"
+      "模式2: 蜂鸣器 (PWM:" PIN_STR(PIN_BUZZER_PWM) ", 3色LED: 38/39/40, CAM完好)",
+      "模式3: I2S功放 (BCLK:" PIN_STR(PIN_I2S_BCLK) ", LRC:" PIN_STR(PIN_I2S_LRC) ", DIN:13, 3色LED, CAM占用)",
+      "模式4: I2S功放+单线灯 (BCLK:" PIN_STR(PIN_I2S_BCLK) ", LRC:" PIN_STR(PIN_I2S_LRC) ", DIN:39, WS2812:38, CAM完好)",
+      "模式5: 串口MP3 (TX:" PIN_STR(PIN_MP3_TX) ", RX:" PIN_STR(PIN_MP3_RX) ", 3色LED: 38/39/40, CAM完好)"
     };
     uint8_t hw_m = (app.hardwareMode >= 1 && app.hardwareMode <= 5) ? app.hardwareMode : 1;
     Serial.printf("  硬件模式: [%d] %s\n", hw_m, hwModeDescs[hw_m]);
@@ -377,10 +377,10 @@ void wifi_handleCommand(const String &cmd) {
       static const char* modeNames[] = {
         "",
         "模式1: 现有无声模式 (3色分立灯, CAM完好)",
-        "模式2: 蜂鸣器模式 (PWM GPIO35 + 3色分立灯, CAM完好)",
+        "模式2: 蜂鸣器模式 (PWM GPIO" PIN_STR(PIN_BUZZER_PWM) " + 3色分立灯, CAM完好)",
         "模式3: I2S功放模式 (MAX98357A DIN=13, 借用CAM_PCLK)",
         "模式4: I2S功放+单线灯 (MAX98357A DIN=39 + WS2812 DIN=38, CAM完好)",
-        "模式5: 串口MP3模式 (CX-SP5T TX=35 RX=36 + 3色分立灯, CAM完好)"
+        "模式5: 串口MP3模式 (CX-SP5T TX=" PIN_STR(PIN_MP3_TX) " RX=" PIN_STR(PIN_MP3_RX) " + 3色分立灯, CAM完好)"
       };
       Serial.printf("[CMD] MODE OK: 已切换为 %s\n", modeNames[mode]);
     } else {

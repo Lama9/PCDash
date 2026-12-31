@@ -10,6 +10,7 @@
 #include <EEPROM.h>
 #include <lvgl.h>
 #include <TimeLib.h>
+#include "soc/usb_serial_jtag_reg.h"   // 关闭 USB PHY 以释放 GPIO19/20
 
 #include "config.h"
 #include "data_model.h"
@@ -73,6 +74,12 @@ extern void diag_wdt_reset(void);
 
 // ════════════════════════════════════════════════════════════
 void setup() {
+    // 释放 GPIO19/20（原生 USB D-/D+）给 DHT11 / MP3：关闭 USB-Serial-JTAG 的 pad 及 D+/D- 内部上拉
+    // 本板只用 CH340 口（UART0），原生 USB 口不使用；需走原生 USB 下载时按住 BOOT 上电进 ROM 即可
+    SET_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_PAD_PULL_OVERRIDE);
+    CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG,
+                        USB_SERIAL_JTAG_DP_PULLUP | USB_SERIAL_JTAG_DM_PULLUP | USB_SERIAL_JTAG_USB_PAD_ENABLE);
+
     Serial.begin(SERIAL_BAUD);
     delay(300);
     Serial.println("\n========== PCDash LVGL ==========");

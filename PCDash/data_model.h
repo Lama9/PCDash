@@ -112,10 +112,10 @@ struct CCStatus {
 // 硬件外设声光模式 (MODE:1~5)
 enum HardwareMode : uint8_t {
   HW_MODE_LEGACY     = 1,  // 模式1: 现有无声模式 (3色分立LED: 38/39/40, CAM完好)
-  HW_MODE_BUZZER     = 2,  // 模式2: 蜂鸣器 (PWM 35) + 3色分立LED (CAM完好)
+  HW_MODE_BUZZER     = 2,  // 模式2: 蜂鸣器 (PWM 20) + 3色分立LED (CAM完好)
   HW_MODE_I2S_LEGACY = 3,  // 模式3: MAX98357A I2S (DIN 13) + 3色分立LED (借用CAM_PCLK)
   HW_MODE_I2S_WS2812 = 4,  // 模式4: MAX98357A I2S (DIN 39) + WS2812单线灯 (38) (CAM完好)
-  HW_MODE_UART_MP3   = 5   // 模式5: 串口MP3模块 (TX 35, RX 36) + 3色分立LED (CAM完好)
+  HW_MODE_UART_MP3   = 5   // 模式5: 串口MP3模块 (TX 20, RX 48) + 3色分立LED (CAM完好)
 };
 
 // 音频提示类型

@@ -18,8 +18,9 @@
 // TFT 背光（PWM）
 #define TFT_BL_PIN     3
 
-// DHT11 室内温湿度传感器（GPIO37，通过 P8 跳帽接入）
-#define DHT11_PIN          37
+// DHT11 室内温湿度传感器（GPIO19 = USB D-，从 P8 飞线到 P6，保留板载 4.7K 上拉）
+// 注意：开启 OPI PSRAM 后 GPIO35/36/37 为 PSRAM 数据线，任何外设都不得使用
+#define DHT11_PIN          19
 #define DHT11_INTERVAL_MS  10000   // 采样间隔（毫秒）
 
 // CC 状态 LED（共阴接法，GPIO HIGH = 亮）
@@ -28,14 +29,27 @@
 #define CC_LED_GRN_PIN  40   // 绿 = success
 
 // ======== 音频与硬件模式引脚定义 ========
-#define PIN_BUZZER_PWM    35   // 模式 2: 无源蜂鸣器引脚 (排针 P6)
-#define PIN_I2S_BCLK      35   // 模式 3/4: I2S 位时钟 (排针 P6)
-#define PIN_I2S_LRC       36   // 模式 3/4: I2S 左右声道时钟 (排针 P6)
+// 各模式互斥，共用 P6 上的 GPIO20（USB D+）/ GPIO48（底板 D2 指示灯 + 核心板 WS2812 DI）
+#define PIN_BUZZER_PWM    20   // 模式 2: 无源蜂鸣器引脚 (排针 P6)
+#define PIN_I2S_BCLK      20   // 模式 3/4: I2S 位时钟 (排针 P6)
+#define PIN_I2S_LRC       48   // 模式 3/4: I2S 左右声道时钟 (排针 P6)
 #define PIN_I2S_DIN_M3    13   // 模式 3: I2S 数据输入 (借用 CAM_PCLK)
 #define PIN_I2S_DIN_M4    39   // 模式 4: I2S 数据输入 (占用原黄色LED引脚)
 #define PIN_WS2812_DIN    38   // 模式 4: WS2812B 单线灯数据引脚 (占用原红色LED引脚)
-#define PIN_MP3_TX        35   // 模式 5: 串口 MP3 TX (连接到模块 RX)
-#define PIN_MP3_RX        36   // 模式 5: 串口 MP3 RX (连接到模块 TX)
+#define PIN_MP3_TX        20   // 模式 5: 串口 MP3 TX (连接到模块 RXD，推挽输出不受 D+ 上拉影响)
+#define PIN_MP3_RX        48   // 模式 5: 串口 MP3 RX (连接到模块 TXD，低电平时 D2 灯微亮)
+
+// 引脚号转字符串字面量（用于日志/状态描述，换引脚时无需改文字）
+#define PIN_STR_(x)  #x
+#define PIN_STR(x)   PIN_STR_(x)
+
+// OPI PSRAM 引脚保护：GPIO35/36/37 被 Octal PSRAM 占用，触碰即导致 cache 崩溃复位
+#define PIN_IS_OPI_PSRAM(p)  ((p) >= 35 && (p) <= 37)
+static_assert(!PIN_IS_OPI_PSRAM(DHT11_PIN) && !PIN_IS_OPI_PSRAM(PIN_BUZZER_PWM) &&
+              !PIN_IS_OPI_PSRAM(PIN_I2S_BCLK) && !PIN_IS_OPI_PSRAM(PIN_I2S_LRC) &&
+              !PIN_IS_OPI_PSRAM(PIN_I2S_DIN_M3) && !PIN_IS_OPI_PSRAM(PIN_I2S_DIN_M4) &&
+              !PIN_IS_OPI_PSRAM(PIN_WS2812_DIN) && !PIN_IS_OPI_PSRAM(PIN_MP3_TX) &&
+              !PIN_IS_OPI_PSRAM(PIN_MP3_RX), "GPIO35/36/37 已被 OPI PSRAM 占用，禁止分配给外设");
 
 // ======== 摄像头引脚（ESP32-S3-CAM 核心板 FPC 座，同 ESP32S3_EYE）========
 #define CAM_PIN_PWDN           -1

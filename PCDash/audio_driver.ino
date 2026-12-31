@@ -340,7 +340,7 @@ void audio_driver_init() {
         _cx_set_single_stop_mode();      // 强制设为单曲播放停止模式
         _cx_set_volume(app.audioVolume); // 同步初始音量
         _cx_query_disk();
-        Serial.println("[Audio] CX-SP5T 串口 MP3 模块 (TX=35, RX=36) 初始化就绪 (单曲停止模式)");
+        Serial.printf("[Audio] CX-SP5T 串口 MP3 模块 (TX=%d, RX=%d) 初始化就绪 (单曲停止模式)\n", PIN_MP3_TX, PIN_MP3_RX);
     }
 }
 
@@ -448,7 +448,7 @@ void audio_driver_playTrack(uint16_t track) {
 // ── CX-SP5T 硬件连接与通信诊断 ────────────────────────────────
 void audio_driver_testMP3() {
     if (app.hardwareMode != HW_MODE_UART_MP3) {
-        Serial.println("[TEST] 当前非模式 5，临时初始化 Serial2 (TX:35, RX:36)...");
+        Serial.printf("[TEST] 当前非模式 5，临时初始化 Serial2 (TX:%d, RX:%d)...\n", PIN_MP3_TX, PIN_MP3_RX);
         Serial2.begin(9600, SERIAL_8N1, PIN_MP3_RX, PIN_MP3_TX);
     }
     // 清空接收缓冲区
@@ -478,8 +478,8 @@ void audio_driver_testMP3() {
 
     if (rx_count == 0) {
         Serial.println("[TEST] ❌ 未收到任何返回字节！排查建议：");
-        Serial.println("       ① TXD/RXD 线序接反：请尝试对调 GPIO35 和 GPIO36 的连接线；");
-        Serial.println("       ② 排针位置有误：P6 排针上 GPIO36 是第 12 脚，GPIO35 是第 13 脚（注意不是顶部的 TXD0/RXD0）；");
+        Serial.printf("       ① TXD/RXD 线序接反：请尝试对调 GPIO%d 和 GPIO%d 的连接线；\n", PIN_MP3_TX, PIN_MP3_RX);
+        Serial.printf("       ② 排针位置有误：请核对 P6 排针上 GPIO%d / GPIO%d 的丝印位置（注意不是顶部的 TXD0/RXD0）；\n", PIN_MP3_TX, PIN_MP3_RX);
         Serial.println("       ③ Type-C 数据线未拔下：模块若连着电脑 USB 会被强制识别为 U 盘，串口被禁用；");
         Serial.println("       ④ 供电共地：模块 GND 必须与底板 GND 连通。");
     } else {

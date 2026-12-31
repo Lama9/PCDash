@@ -1,4 +1,4 @@
-// dht_sensor.ino — DHT11 室内温湿度采样（GPIO37，P8 跳帽接入）
+// dht_sensor.ino — DHT11 室内温湿度采样（GPIO19，由 P8 飞线接入；GPIO37 开 OPI PSRAM 后不可用）
 // 驱动：sensor_dhtxx（替代 DHT11 库），原因与方案见 docs/DHT11读取失败分析与驱动替换方案.md
 //
 // 采样策略（非阻塞状态机，不在 loop 中 delay）：
