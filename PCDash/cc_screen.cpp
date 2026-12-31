@@ -58,6 +58,7 @@ static struct {
     lv_obj_t* todo_txt;
     lv_obj_t* ctx_bar;
     lv_obj_t* ctx_txt;
+    int       ctx_clr;    // CTX 当前颜色档位（-1=未设置），变化时才改样式
     lv_obj_t* meta;
 } _card;
 
@@ -108,6 +109,19 @@ static lv_color_t _quota_color(int idx) {
         case 1:  return lv_color_hex(PAL_Q_WARN);
         case 2:  return lv_color_hex(PAL_Q_CRIT);
         default: return lv_color_hex(PAL_Q_STALE);
+    }
+}
+
+// 上下文用量 → 颜色档位（与 claude-hud getContextColor 一致）：
+//   0=绿(<70%) 1=黄(70~84%) 2=红(≥85%)
+static int _ctx_level(int pct) {
+    return pct >= 85 ? 2 : (pct >= 70 ? 1 : 0);
+}
+static lv_color_t _ctx_color(int idx) {
+    switch (idx) {
+        case 2:  return lv_color_hex(PAL_LVL_CRIT);
+        case 1:  return lv_color_hex(PAL_LVL_WARN);
+        default: return lv_color_hex(PAL_LVL_OK);
     }
 }
 
@@ -297,6 +311,12 @@ static void _update_card(int cnt) {
         _set_bar(_card.ctx_bar, s.ctx);
         snprintf(buf, sizeof(buf), "%d%%", s.ctx);
         _set_text(_card.ctx_txt, buf);
+        int lv = _ctx_level(s.ctx);
+        if (_card.ctx_clr != lv) {
+            _card.ctx_clr = lv;
+            lv_obj_set_style_bg_color(_card.ctx_bar, _ctx_color(lv), LV_PART_INDICATOR);
+            lv_obj_set_style_text_color(_card.ctx_txt, _ctx_color(lv), LV_PART_MAIN);
+        }
     } else {
         _set_hidden(_card.ctx_bar, true);
         _set_text(_card.ctx_txt, "--");
@@ -461,7 +481,8 @@ lv_obj_t* cc_screen_create(void) {
 
     lv_label_set_text(_mk_label(card, &lv_font_montserrat_12, PAL_TEXT3, 198, 43, 0), "CTX");
     _card.ctx_bar = _mk_bar(card, 228, 47, 46, 8);
-    lv_obj_set_style_bg_color(_card.ctx_bar, lv_color_hex(PAL_CTX), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(_card.ctx_bar, lv_color_hex(PAL_LVL_OK), LV_PART_INDICATOR);
+    _card.ctx_clr = -1;
     _card.ctx_txt = _mk_label(card, &lv_font_montserrat_12, 0xFFFFFF, 278, 43, 30);
 
     _card.meta = _mk_label(card, &lv_font_montserrat_12, PAL_TEXT3, 6, 63, CARD_W - 12);

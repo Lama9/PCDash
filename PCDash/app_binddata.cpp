@@ -191,6 +191,23 @@ static void bind_lower(const MonitorData* d) {
         lv_label_set_text(ui_lbldate, "--/--");
     }
 
+    // 星期（之前一直停留在 SquareLine 占位值）：NTP 优先，否则从 "YYYY-MM-DD" 推算
+    static const char* const WEEK[7] = {"星期日", "星期一", "星期二", "星期三",
+                                        "星期四", "星期五", "星期六"};
+    int wd = -1;
+    if (timeStatus() != timeNotSet) {
+        wd = weekday() - 1;                       // TimeLib：1=周日
+    } else {
+        int y, m, dd;
+        if (sscanf(d->dateStr, "%d-%d-%d", &y, &m, &dd) == 3 && m >= 1 && m <= 12) {
+            static const int t[12] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};  // Sakamoto 算法
+            if (m < 3) y -= 1;
+            wd = (y + y / 4 - y / 100 + y / 400 + t[m - 1] + dd) % 7;
+        }
+    }
+    const char* wtxt = (wd >= 0 && wd < 7) ? WEEK[wd] : "--";
+    if (strcmp(lv_label_get_text(ui_lblweek), wtxt) != 0) lv_label_set_text(ui_lblweek, wtxt);
+
     // 天气（城市 / 描述 / 温度 / 湿度 / 风力风向）
     if (d->wthValid) {
         char tbuf[8];
@@ -249,9 +266,17 @@ static void bind_cc_status(void) {
         lv_obj_set_style_text_color(ui_lblCCStatus, fg, LV_PART_MAIN | LV_STATE_DEFAULT);
     }
 
-    // 标签：[CC-N]
-    char buf[16];
-    snprintf(buf, sizeof(buf), "[CC-%d]", ccStatus.count);
+    // 标签：[CC-N] 5H xx%（P3：主屏直接看 5 小时额度已用量；无额度数据时只显示会话数）
+    char buf[24];
+    const CCQuota& q = ccStatus.quota;
+    if (q.valid) {
+        uint32_t elapsed = (millis() - q.recvMs) / 1000;
+        int used = q.h5;
+        if (q.h5s > 0 && elapsed >= q.h5s) used = 0;   // 本地倒计时已过重置时间，与 CC 页一致
+        snprintf(buf, sizeof(buf), "[CC-%d] 5H %d%%", ccStatus.count, used);
+    } else {
+        snprintf(buf, sizeof(buf), "[CC-%d] 5H --", ccStatus.count);
+    }
     if (strcmp(lv_label_get_text(ui_lblCCStatus), buf) != 0) lv_label_set_text(ui_lblCCStatus, buf);
 }
 
@@ -274,7 +299,7 @@ static void bind_dots(void) {
 
 void app_binddata_init(void) {
     // 写入不随数据变化的静态标签文字
-    lv_label_set_text(ui_lblCCStatus,  "[CC-0]");
+    lv_label_set_text(ui_lblCCStatus,  "[CC-0] 5H --");
     lv_obj_set_style_bg_color(ui_ButCCStatus, lv_color_hex(PAL_OFF_BTN),
                               LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_color(ui_lblCCStatus, lv_color_hex(PAL_TEXT),
@@ -288,6 +313,26 @@ void app_binddata_init(void) {
     lv_label_set_text(ui_lblwind,         "--");
     lv_label_set_text(ui_lblroomtemp,     "--");
     lv_label_set_text(ui_lblroomhumidity, "--");
+    // 覆盖 SquareLine 示例占位值，避免开机到首包数据之间被误认为真实数据
+    // （放在这里而不是改 SquareLine，重新导出也不会丢）
+    lv_label_set_text(ui_lblnetup,        "^--");
+    lv_label_set_text(ui_lblnetdn,        "v--");
+    lv_label_set_text(ui_lbldevicename,   "---");
+    lv_label_set_text(ui_lblconntype,     "---");
+    lv_label_set_text(ui_lblcpuusgval,    "--");
+    lv_label_set_text(ui_lblcputmpval,    "--");
+    lv_label_set_text(ui_lblcpupwrval,    "--");
+    lv_label_set_text(ui_lblcpumemval,    "--");
+    lv_label_set_text(ui_lblgpuusgval,    "--");
+    lv_label_set_text(ui_lblgputmpval,    "--");
+    lv_label_set_text(ui_lblgpupwrval,    "--");
+    lv_label_set_text(ui_lblgpumemval,    "--");
+    lv_label_set_text(ui_lbldate,         "--/--");
+    lv_label_set_text(ui_lblweek,         "--");
+    lv_label_set_text(ui_lbltime,         "--:--");
+    lv_label_set_text(ui_lbllunartext,    " ");
+    lv_label_set_text(ui_lbllunarmonthday,"--");
+    lv_label_set_text(ui_lbllunarterm,    " ");
     lv_label_set_text(ui_lblcpuusgtag, "USG");
     lv_label_set_text(ui_lblcputmptag, "TMP");
     lv_label_set_text(ui_lblcpupwrtag, "PWR");
