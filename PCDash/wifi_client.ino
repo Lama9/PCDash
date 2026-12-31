@@ -556,6 +556,13 @@ void wifi_handleCommand(const String &cmd) {
       Serial.println("[CMD] SCREEN 格式错误，应为 SCREEN:CC / SCREEN:MAIN");
     }
   }
+  // CC:FOCUS:n — 模拟点击 CC 页列表第 n 行（1 起）切换焦点；n=0 取消钉选（远程调试用）
+  else if (cmd.length() >= 9 && cmd.substring(0, 9).equalsIgnoreCase("CC:FOCUS:")) {
+    extern bool cc_screen_focus_row(int row);
+    int n = cmd.substring(9).toInt();
+    bool ok = cc_screen_focus_row(n - 1);
+    Serial.printf("[CMD] CC:FOCUS:%d %s\n", n, ok ? "OK" : "失败（不在 CC 页或该行为空）");
+  }
   // HELP / ? — 打印配置命令说明
   else if (cmd.equalsIgnoreCase("HELP") || cmd.equals("?")) {
     Serial.println("\n====== PCDash 串口配置命令帮助 ======");
@@ -578,6 +585,7 @@ void wifi_handleCommand(const String &cmd) {
     Serial.println("  CAM:ON/OFF/STATUS        - 按需开启/关闭摄像头或查看 Web 摄像头状态");
     Serial.println("  SHOT                     - 截屏并经串口发送 (Tools\\screenshot\\pcdash_shot.py 接收；WiFi 下也可访问 /screenshot.bmp)");
     Serial.println("  SCREEN:CC / SCREEN:MAIN  - 远程切换到 CC 详情页 / 主屏");
+    Serial.println("  CC:FOCUS:n               - CC 页焦点切到列表第 n 行（0=恢复自动）");
     Serial.println("  HELP                     - 打印此配置命令帮助说明");
     Serial.println("  注: 直接发送以 '{' 开头的 JSON 数据帧将通过串口直推通道解析上屏");
     Serial.println("=====================================\n");

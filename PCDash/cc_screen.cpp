@@ -81,6 +81,11 @@ static struct {
     lv_obj_t* prog;    // 任务进度 "1/4" 或 "--"
     lv_obj_t* age;     // 最近事件时间（右对齐）
 } _rows[LIST_ROWS];
+static int  _row_map[LIST_ROWS];   // 列表第 i 行对应 ccStatus.sessions 的下标
+
+// ── 手动焦点：点击列表行把该会话钉为焦点（按 session id 记忆，列表重排也不丢）
+//    空串=自动（取优先级最高的 sessions[0]）；被钉会话消失后自动退回；点卡片取消
+static char _focus_id[sizeof(((CCSession*)0)->id)] = "";
 
 // ── 状态颜色缓存（避免重复 set_style）
 static char _last_card_state[12];
@@ -206,6 +211,8 @@ static lv_obj_t* _mk_bar(lv_obj_t* parent, int x, int y, int w, int h) {
     lv_obj_set_size(b, w, h);
     lv_bar_set_range(b, 0, 100);
     lv_bar_set_value(b, 0, LV_ANIM_OFF);
+    // lv_bar 默认可点击，会吞掉卡片上的点击；去掉后点击落到父对象
+    lv_obj_remove_flag(b, LV_OBJ_FLAG_CLICKABLE);
     return b;
 }
 
@@ -232,6 +239,7 @@ static void scr_del_cb(lv_event_t* e) {
     memset(&_card, 0, sizeof(_card));
     memset(_quota, 0, sizeof(_quota));
     memset(_rows, 0, sizeof(_rows));
+    _focus_id[0] = '\0';
     memset(_last_card_state, 0, sizeof(_last_card_state));
     memset(_last_row_state, 0, sizeof(_last_row_state));
 }
@@ -248,11 +256,60 @@ static void back_gesture_cb(lv_event_t* e) {
     }
 }
 
+void cc_screen_update(void);
+bool cc_screen_focus_row(int row);
+
+// 本次触摸是否为滑动手势（LVGL 在手势后仍会发 CLICKED，需过滤，避免右滑返回时误切焦点）
+static bool _is_gesture(void) {
+    lv_indev_t* indev = lv_indev_get_act();
+    return indev && lv_indev_get_gesture_dir(indev) != LV_DIR_NONE;
+}
+
+// 点击列表行 → 把该行会话钉为焦点
+static void list_click_cb(lv_event_t* e) {
+    if (_is_gesture()) return;
+    lv_indev_t* indev = lv_indev_get_act();
+    if (!indev || !_list) return;
+    lv_point_t p;
+    lv_indev_get_point(indev, &p);
+    lv_area_t a;
+    lv_obj_get_coords(_list, &a);
+    cc_screen_focus_row((p.y - a.y1 + lv_obj_get_scroll_y(_list)) / LIST_ROW_H);
+}
+
+// 把列表第 row 行（0 起）的会话钉为焦点；row<0 取消钉选。
+// 供触摸回调与串口命令 CC:FOCUS:n 共用，须在 LVGL 所在线程（loop）调用。
+bool cc_screen_focus_row(int row) {
+    if (!_scr) return false;
+    if (row >= LIST_ROWS) return false;
+    if (row >= 0 && lv_obj_has_flag(_rows[row].name, LV_OBJ_FLAG_HIDDEN)) return false;  // 空行
+
+    // ccStatus 由网络任务写入，读取时加锁；LVGL 事件不在 app_binddata_update 的锁内，不会死锁
+    if (xSemaphoreTake(g_data_mutex, pdMS_TO_TICKS(50)) != pdTRUE) return false;
+    bool ok = true;
+    if (row < 0) {
+        _focus_id[0] = '\0';
+    } else {
+        int idx = _row_map[row];
+        ok = idx >= 0 && idx < MAX_CC_SESSIONS;
+        if (ok) strlcpy(_focus_id, ccStatus.sessions[idx].id, sizeof(_focus_id));
+    }
+    if (ok) cc_screen_update();   // 立即刷新，不等下一轮数据
+    xSemaphoreGive(g_data_mutex);
+    return ok;
+}
+
+// 点击焦点卡片 → 取消钉选，恢复自动焦点
+static void card_click_cb(lv_event_t* e) {
+    if (_is_gesture() || !_focus_id[0]) return;
+    cc_screen_focus_row(-1);
+}
+
 // ════════════════════════════════════════════════════════════
 // 分区刷新
 // ════════════════════════════════════════════════════════════
 
-static void _update_card(int cnt) {
+static void _update_card(int cnt, int f) {
     char buf[48];
 
     if (cnt <= 0) {
@@ -273,7 +330,7 @@ static void _update_card(int cnt) {
         return;
     }
 
-    const CCSession& s = ccStatus.sessions[0];
+    const CCSession& s = ccStatus.sessions[f];
 
     _set_text(_card.name, s.name[0] ? s.name : s.id);
     _set_text(_lbl_mdl, s.mdl);
@@ -320,12 +377,18 @@ static void _update_card(int cnt) {
     } else {
         _set_hidden(_card.ctx_bar, true);
         _set_text(_card.ctx_txt, "--");
+        if (_card.ctx_clr != -1) {   // 无数据时用灰色，不沿用上一个会话的档位色
+            _card.ctx_clr = -1;
+            lv_obj_set_style_text_color(_card.ctx_txt, lv_color_hex(PAL_TEXT3), LV_PART_MAIN);
+        }
     }
 
     // ID + 最近事件时间 + 会话总数
     char age[8];
     _fmt_age(age, sizeof(age), s.age);
-    snprintf(buf, sizeof(buf), "#%.8s  %s ago   %d session(s)", s.id, age, ccStatus.count);
+    // 手动钉选时标 PIN（点卡片可取消）
+    snprintf(buf, sizeof(buf), "#%.8s  %s ago   %d session(s)%s", s.id, age, ccStatus.count,
+             _focus_id[0] ? "   PIN" : "");
     _set_text(_card.meta, buf);
 }
 
@@ -365,7 +428,7 @@ static void _update_quota(void) {
     }
 }
 
-static void _update_list(int cnt) {
+static void _update_list(int cnt, int f) {
     int others = cnt - 1;
     if (others < 0) others = 0;
     if (others > LIST_ROWS) others = LIST_ROWS;
@@ -379,11 +442,14 @@ static void _update_list(int cnt) {
         _set_hidden(_rows[i].state, !show);
         _set_hidden(_rows[i].prog,  !show);
         _set_hidden(_rows[i].age,   !show);
-        if (!show) continue;
+        if (!show) { _row_map[i] = -1; continue; }
 
-        const CCSession& s = ccStatus.sessions[i + 1];
+        // 跳过焦点会话，其余按服务端优先级顺序排列；"#N" 保持服务端序号，切换焦点时不变
+        int idx = (i < f) ? i : i + 1;
+        _row_map[i] = idx;
+        const CCSession& s = ccStatus.sessions[idx];
         char buf[48];
-        snprintf(buf, sizeof(buf), "#%d %s", i + 2, s.name[0] ? s.name : s.id);
+        snprintf(buf, sizeof(buf), "#%d %s", idx + 1, s.name[0] ? s.name : s.id);
         _set_text(_rows[i].name, buf);
         _set_text(_rows[i].state, s.state);
         if (s.tt > 0) snprintf(buf, sizeof(buf), "%u/%u", s.td, s.tt);
@@ -407,9 +473,17 @@ void cc_screen_update(void) {
     if (!_scr) return;
     int cnt = ccStatus.session_count;
     if (cnt > MAX_CC_SESSIONS) cnt = MAX_CC_SESSIONS;
-    _update_card(cnt);
+    // 解析焦点：钉选的会话仍在则用它，否则退回自动（sessions[0]）
+    int f = 0;
+    if (_focus_id[0]) {
+        int i = 0;
+        while (i < cnt && strcmp(ccStatus.sessions[i].id, _focus_id) != 0) i++;
+        if (i < cnt) f = i;
+        else         _focus_id[0] = '\0';
+    }
+    _update_card(cnt, f);
     _update_quota();
-    _update_list(cnt);
+    _update_list(cnt, f);
 }
 
 // ════════════════════════════════════════════════════════════
@@ -457,8 +531,9 @@ lv_obj_t* cc_screen_create(void) {
     // ── 焦点会话卡片
     lv_obj_t* card = lv_obj_create(_scr);
     lv_obj_add_style(card, &_st_plain, LV_PART_MAIN);
-    lv_obj_remove_flag(card, (lv_obj_flag_t)(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE));
-    lv_obj_add_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(card, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_GESTURE_BUBBLE));
+    lv_obj_add_event_cb(card, card_click_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_set_pos(card, CARD_X, CARD_Y);
     lv_obj_set_size(card, CARD_W, CARD_H);
     lv_obj_set_style_bg_color(card, lv_color_hex(PAL_BG), LV_PART_MAIN);
@@ -483,7 +558,7 @@ lv_obj_t* cc_screen_create(void) {
     _card.ctx_bar = _mk_bar(card, 228, 47, 46, 8);
     lv_obj_set_style_bg_color(_card.ctx_bar, lv_color_hex(PAL_LVL_OK), LV_PART_INDICATOR);
     _card.ctx_clr = -1;
-    _card.ctx_txt = _mk_label(card, &lv_font_montserrat_12, 0xFFFFFF, 278, 43, 30);
+    _card.ctx_txt = _mk_label(card, &lv_font_montserrat_12, PAL_TEXT3, 278, 43, 30);
 
     _card.meta = _mk_label(card, &lv_font_montserrat_12, PAL_TEXT3, 6, 63, CARD_W - 12);
 
@@ -514,7 +589,8 @@ lv_obj_t* cc_screen_create(void) {
     lv_obj_set_size(_list, SCREEN_W, LIST_H);
     lv_obj_set_style_bg_color(_list, lv_color_hex(PAL_BG), LV_PART_MAIN);
     lv_obj_set_scroll_dir(_list, LV_DIR_VER);
-    lv_obj_add_flag(_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_flag(_list, (lv_obj_flag_t)(LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_CLICKABLE));
+    lv_obj_add_event_cb(_list, list_click_cb, LV_EVENT_CLICKED, NULL);
 
     _list_hint = _mk_label(_list, &lv_font_montserrat_12, PAL_TEXT3, 8, 4, 0);
     lv_label_set_text(_list_hint, "No other sessions");

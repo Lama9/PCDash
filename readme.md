@@ -1,6 +1,10 @@
 # PCDash — 桌面 PC 实时监控屏幕
 
 > **变更记录**  
+> 日期：2026-12-31  
+> 修改模型：Claude Opus 5.5  
+> 变更内容：主屏 CC 按钮显示 5H 额度用量；CC 页 CTX 条按阈值变色；点击 CC 页列表行切换焦点会话（点卡片恢复自动），新增 `CC:FOCUS:n` 串口指令；开机占位值改为 `--`，修复星期不更新。  
+>
 > 日期：2026-12-30  
 > 修改模型：Claude Opus 5.5  
 > 变更内容：新增屏幕截图（`/screenshot.bmp` 与 `SHOT` 串口指令、`Tools\screenshot\pcdash_shot.py`）及 `SCREEN:CC/MAIN` 远程切屏；CC 详情页显示会话名/动作/任务进度/上下文与 5H/7D 额度用量。  
@@ -305,6 +309,7 @@ Windows 下需借助 [LibreHardwareMonitor](https://github.com/LibreHardwareMoni
 | **CAM** | `CAM:ON/OFF/STATUS` | `CAM:ON` | 按需开启/关闭摄像头（支持 `1`/`0`）或打印 Web 摄像头状态与访问地址 |
 | **SHOT** | `SHOT` | `SHOT` | 串口截屏（RLE565 + Base64 + CRC32），用 `Tools\screenshot\pcdash_shot.py --port COMx` 接收保存为 PNG；WiFi 下也可直接访问 `http://<ESP_IP>/screenshot.bmp` |
 | **SCREEN** | `SCREEN:CC/MAIN` | `SCREEN:CC` | 远程切换到 CC 详情页 / 主屏（便于截图调试） |
+| **CC:FOCUS** | `CC:FOCUS:n` | `CC:FOCUS:1` | CC 页焦点切到列表第 n 行会话，`0` 恢复自动（等同触摸点击，便于远程调试） |
 | **HELP** | `HELP` | `HELP` | 在串口打印所有配置命令的详细使用帮助（只打印说明，不修改配置） |
 
 > **说明：**

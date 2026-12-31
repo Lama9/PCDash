@@ -4,11 +4,12 @@
 
 | 日期 | 版本 | 修改内容 | 模型 |
 |---|---|---|---|
+| 2026-12-31 | v0.4 | P3 完成：点击 CC 页列表行把该会话钉为焦点（按 session id 记忆，卡片显示 `PIN`），点卡片或被钉会话结束后恢复自动；列表 `#N` 保持服务端序号；新增串口指令 `CC:FOCUS:n` | Claude Opus 5.5 (claude-opus-5-5) |
 | 2026-12-31 | v0.3 | P3 部分实施：主屏 CC 按钮显示 5H 已用量 `[CC-N] 5H xx%`；CC 页 CTX 条按 claude-hud getContextColor 变色（<70 绿 / 70~84 黄 / ≥85 红）；主屏开机占位值统一改为 `--`，并修复星期标签从未更新的问题。点选列表切换焦点会话仍未做 | Claude Opus 5.5 (claude-opus-5-5) |
 | 2026-12-30 | v0.2 | P1、P2 已实施：服务端 cc v2、CC 详情页、5H/7D 已用量（claude-hud 配色）、高对比度配色、截图工具；P2 中文字库 font_cjk14（GB2312 一级 + ASCII + 标点，14px 2bpp 微软雅黑，约 232KB Flash），服务端按 `config/cjk14_charset.txt` 过滤会话名，会话名上限 47 字节 | Claude Opus 5.5 (claude-opus-5-5) |
 | 2026-12-30 | v0.1 | 初稿：整理实现方案，并写入用户已确认的决策（横条额度、ASCII 会话名兜底、不做串口 CC 详情、脚本部署到 D:\ClaudeHook） | Claude Opus 5.5 (claude-opus-5-5) |
 
-> 状态：**P1、P2 已完成；P3 已完成主屏额度显示，点选列表切换焦点未做**。
+> 状态：**P1、P2、P3 全部完成**。
 
 ---
 
