@@ -71,7 +71,7 @@ input[type=range]{padding:0;accent-color:var(--pri)}
 <header><div class="bar">
   <div class="logo"><b>PC</b>Dash</div>
   <nav>
-    <a href="#live" data-i="nav_live"></a><a href="#cam" data-i="nav_cam"></a><a href="#sys" data-i="nav_sys"></a>
+    <a href="#live" data-i="nav_live"></a><a href="#cam" data-i="nav_cam"></a><a href="#set" data-i="nav_set"></a><a href="#sys" data-i="nav_sys"></a>
   </nav>
   <div class="right"><span class="dot" id="conn"></span><span id="clock" class="num">--</span><button id="lang"></button></div>
 </div></header>
@@ -155,6 +155,54 @@ input[type=range]{padding:0;accent-color:var(--pri)}
   </div>
 </section>
 
+<!-- 设置 -->
+<section id="p-set">
+  <div class="grid g2" style="grid-template-columns:repeat(auto-fit,minmax(min(400px,100%),1fr))">
+    <div class="card">
+      <h3 data-i="t_pcs"></h3>
+      <div class="note" data-i="t_pcs_desc" style="margin-top:0"></div>
+      <div id="pcRows"></div>
+      <div class="row"><button id="pcAdd" data-i="t_add"></button><span class="sp" style="flex:1"></span><button class="pri" id="pcSave" data-i="save"></button></div>
+      <div class="msg" id="pcMsg"></div>
+    </div>
+    <div class="card">
+      <h3 data-i="t_time"></h3>
+      <div class="kv num" id="timeKv"></div>
+      <label data-i="t_tz"></label><select id="tzSel"></select>
+      <div id="tzCustomBox" style="display:none"><label data-i="t_custom"></label><input id="tzCustom" placeholder="CST-8"></div>
+      <label data-i="t_ntp1"></label><input id="ntp1">
+      <label data-i="t_ntp2"></label><input id="ntp2">
+      <div class="row"><button class="pri" id="timeSave" data-i="apply"></button><button id="timeSync" data-i="t_sync"></button></div>
+      <div class="msg" id="timeMsg"></div>
+    </div>
+    <div class="card">
+      <h3 data-i="t_disp"></h3>
+      <label class="tg"><span data-i="t_autoscroll"></span><input id="autoScroll" type="checkbox"></label>
+      <label data-i="t_scrollsec"></label><input id="scrollSec" type="number" min="1" max="3600">
+      <div class="row"><span style="flex:1"></span><button class="pri" id="dispSave" data-i="save"></button></div>
+      <div class="msg" id="dispMsg"></div>
+      <h3 class="mt" data-i="t_dev"></h3>
+      <label data-i="t_host"></label><input id="hostname" autocomplete="off" placeholder="pcdash">
+      <div class="note" id="hostNote"></div>
+      <div class="row"><span style="flex:1"></span><button class="pri" id="hostSave" data-i="save"></button></div>
+      <div class="msg" id="hostMsg"></div>
+    </div>
+    <div class="card">
+      <h3 data-i="t_audio"></h3>
+      <label data-i="t_hwmode"></label><select id="hwMode"></select>
+      <label class="tg mt"><span data-i="t_audio_en"></span><input id="audioEn" type="checkbox"></label>
+      <label><span data-i="t_volume"></span><span id="v_volume" style="float:right">0</span></label><input id="volume" type="range" min="0" max="30">
+      <div id="mp3Box">
+        <label class="tg mt"><span data-i="t_voicepack"></span><input id="voicePack" type="checkbox"></label>
+        <label data-i="t_voicecnt"></label>
+        <div class="row" style="margin-top:0"><input id="vc0" type="number" min="1" style="flex:1"><input id="vc1" type="number" min="1" style="flex:1"><input id="vc2" type="number" min="1" style="flex:1"></div>
+      </div>
+      <div class="row"><span style="flex:1"></span><button class="pri" id="audioSave" data-i="save"></button></div>
+      <div class="msg" id="audioMsg"></div>
+    </div>
+  </div>
+</section>
+
 <!-- 系统 -->
 <section id="p-sys">
   <div class="grid g2">
@@ -173,7 +221,17 @@ input[type=range]{padding:0;accent-color:var(--pri)}
 /* ============ 多语言 ============ */
 const L = {
   zh: {
-    nav_live: "概览", nav_cam: "摄像头", nav_sys: "系统",
+    nav_live: "概览", nav_cam: "摄像头", nav_set: "设置", nav_sys: "系统",
+    save: "保存", apply: "应用", saved: "已保存", del: "删除",
+    t_pcs: "PC 数据源", t_pcs_desc: "设备通过 WiFi 轮询这些 PC 上的 PCDash 服务（默认端口 18266）。保存后立即重启轮询。", t_add: "添加 PC",
+    t_ip: "IP 地址", t_port: "端口", t_badip: "IP 地址或端口无效",
+    t_time: "时间", t_tz: "时区", t_custom: "自定义（POSIX TZ）", t_ntp1: "NTP 服务器 1", t_ntp2: "NTP 服务器 2", t_sync: "立即同步时间",
+    t_devtime: "设备时间", t_lastsync: "上次同步", t_ago: "{s} 前", notsynced: "未同步", custom: "自定义…", t_syncing: "已请求同步，几秒后刷新",
+    t_disp: "显示", t_autoscroll: "多台 PC 自动轮换", t_scrollsec: "轮换间隔（秒）",
+    t_dev: "设备名", t_host: "主机名（小写字母、数字、连字符）", t_hostnote: "局域网访问地址：http://{h}.local（mDNS 立即生效，路由器中的名称重启后更新）", t_badhost: "主机名无效",
+    t_audio: "声光提示", t_hwmode: "硬件模式", t_audio_en: "声音提示", t_volume: "音量（0~30）", t_voicepack: "趣味语音包（关闭为极简提示音）",
+    t_voicecnt: "语音条数：成功 / 工作 / 告警",
+    hw: ["", "1 · 无声（三色 LED）", "2 · 蜂鸣器 + 三色 LED", "3 · I2S 功放 + 三色 LED（占用摄像头引脚）", "4 · I2S 功放 + WS2812 灯", "5 · 串口 MP3 模块 + 三色 LED"],
     refresh: "刷新", download: "下载", none: "无", never: "从未",
     l_pcs: "数据源", l_env: "环境", l_shot: "屏幕截图",
     k_temp: "温度", k_freq: "频率", k_power: "功耗", k_mem: "内存", k_vram: "显存", k_net: "网速",
@@ -204,7 +262,17 @@ const L = {
     d: "天", h: "时", m: "分", s: "秒"
   },
   en: {
-    nav_live: "Overview", nav_cam: "Camera", nav_sys: "System",
+    nav_live: "Overview", nav_cam: "Camera", nav_set: "Settings", nav_sys: "System",
+    save: "Save", apply: "Apply", saved: "Saved", del: "Delete",
+    t_pcs: "PC data sources", t_pcs_desc: "The device polls the PCDash service on these PCs over WiFi (default port 18266). Polling restarts after saving.", t_add: "Add PC",
+    t_ip: "IP address", t_port: "Port", t_badip: "Invalid IP address or port",
+    t_time: "Time", t_tz: "Time zone", t_custom: "Custom (POSIX TZ)", t_ntp1: "NTP server 1", t_ntp2: "NTP server 2", t_sync: "Sync now",
+    t_devtime: "Device time", t_lastsync: "Last sync", t_ago: "{s} ago", notsynced: "Not synced", custom: "Custom…", t_syncing: "Sync requested, refreshing shortly",
+    t_disp: "Display", t_autoscroll: "Auto-rotate between PCs", t_scrollsec: "Rotate interval (s)",
+    t_dev: "Device name", t_host: "Hostname (a-z, 0-9, hyphen)", t_hostnote: "LAN address: http://{h}.local (mDNS applies now; router name updates after reboot)", t_badhost: "Invalid hostname",
+    t_audio: "Sound & light", t_hwmode: "Hardware mode", t_audio_en: "Sound alerts", t_volume: "Volume (0-30)", t_voicepack: "Fun voice pack (off = minimal beeps)",
+    t_voicecnt: "Voice counts: done / busy / alarm",
+    hw: ["", "1 · Silent (RGB LED)", "2 · Buzzer + RGB LED", "3 · I2S amp + RGB LED (uses camera pin)", "4 · I2S amp + WS2812", "5 · UART MP3 + RGB LED"],
     refresh: "Refresh", download: "Download", none: "None", never: "Never",
     l_pcs: "Data sources", l_env: "Environment", l_shot: "Device screenshot",
     k_temp: "Temp", k_freq: "Clock", k_power: "Power", k_mem: "Memory", k_vram: "VRAM", k_net: "Network",
@@ -266,7 +334,7 @@ function setConn(ok) { $("conn").className = "dot " + (ok ? "ok" : "bad"); }
 function msg(id, text, cls) { const e = $(id); e.textContent = text || ""; e.className = "msg" + (cls ? " " + cls : ""); }
 
 /* ============ 页签路由 ============ */
-const PAGES = { live: null, cam: null, sys: null };   // 各页的 enter/leave 回调在下方注册
+const PAGES = { live: null, cam: null, set: null, sys: null };   // 各页的 enter/leave 回调在下方注册
 let curPage = "";
 function route() {
   let p = location.hash.slice(1);
@@ -536,6 +604,107 @@ PAGES.cam = {
 document.addEventListener("visibilitychange", () => { if (document.hidden && curPage === "cam") camStopBeacon(); });
 window.addEventListener("pagehide", camStopBeacon);
 
+/* ============ 设置 ============ */
+async function post(path, obj) {
+  return api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: obj ? JSON.stringify(obj) : "" });
+}
+let setCfg = null, maxPc = 3, defPort = 18266, setTimer = null;
+const TZ = [["UTC+8  中国 / 新加坡 China", "CST-8"], ["UTC", "UTC0"], ["UTC+9  Japan / Korea", "JST-9"], ["UTC+7  Bangkok / Hanoi", "ICT-7"],
+  ["UTC+5:30  India", "IST-5:30"], ["UTC+3  Moscow", "MSK-3"], ["UTC+1/+2  Central Europe", "CET-1CEST,M3.5.0,M10.5.0/3"],
+  ["UTC+0/+1  London", "GMT0BST,M3.5.0/1,M10.5.0"], ["UTC-5/-4  New York", "EST5EDT,M3.2.0,M11.1.0"],
+  ["UTC-6/-5  Chicago", "CST6CDT,M3.2.0,M11.1.0"], ["UTC-8/-7  Los Angeles", "PST8PDT,M3.2.0,M11.1.0"],
+  ["UTC+10/+11  Sydney", "AEST-10AEDT,M10.1.0,M4.1.0/3"]];
+function buildTz(cur) {
+  const sel = $("tzSel");
+  sel.innerHTML = TZ.map(([l, z]) => `<option value="${z}">${esc(l)}</option>`).join("") + `<option value="__custom">${t("custom")}</option>`;
+  sel.value = cur;
+  if (sel.value !== cur) { sel.value = "__custom"; $("tzCustom").value = cur; }
+  $("tzCustomBox").style.display = sel.value === "__custom" ? "" : "none";
+}
+$("tzSel").onchange = () => { $("tzCustomBox").style.display = $("tzSel").value === "__custom" ? "" : "none"; };
+function pcRow(ip, port) {
+  const d = document.createElement("div");
+  d.className = "row pcrow";
+  d.innerHTML = `<input class="pip" placeholder="${t("t_ip")}" style="flex:3" value="${esc(ip)}"><input class="pport" type="number" min="1" max="65535" style="width:96px;flex:none" value="${port}"><button class="danger">${t("del")}</button>`;
+  d.querySelector("button").onclick = () => { d.remove(); updPcAdd(); };
+  $("pcRows").append(d);
+  updPcAdd();
+}
+function updPcAdd() { $("pcAdd").disabled = $("pcRows").children.length >= maxPc; }
+$("pcAdd").onclick = () => pcRow("", defPort);
+function fillHw() { $("hwMode").innerHTML = t("hw").map((n, i) => i ? `<option value="${i}">${esc(n)}</option>` : "").join(""); }
+$("hwMode").onchange = () => { $("mp3Box").style.display = $("hwMode").value === "5" ? "" : "none"; };
+$("volume").oninput = () => $("v_volume").textContent = $("volume").value;
+function renderTimeKv(d) {
+  $("timeKv").innerHTML = kv([
+    [t("t_devtime"), d.timeValid ? esc(d.time || "") : `<span style="color:var(--warn)">${t("notsynced")}</span>`],
+    [t("t_lastsync"), d.lastSyncAgo >= 0 ? t("t_ago", { s: fmtDur(d.lastSyncAgo) }) : t("never")]
+  ]);
+}
+/* full=true 时连同表单一起填充；定时刷新只更新时间显示，避免覆盖正在编辑的内容 */
+async function loadSettings(full) {
+  let d;
+  try { d = await api("/api/settings"); setConn(true); } catch (e) { setConn(false); return; }
+  setCfg = d; maxPc = d.maxPc; defPort = d.defPort;
+  renderTimeKv(d);
+  if (!full) return;
+  $("pcRows").innerHTML = "";
+  d.pcs.forEach(p => pcRow(p.ip, p.port));
+  updPcAdd();
+  buildTz(d.tz);
+  $("ntp1").value = d.ntp1; $("ntp2").value = d.ntp2;
+  $("autoScroll").checked = d.autoScroll; $("scrollSec").value = d.scrollSec;
+  $("hostname").value = d.hostname;
+  $("hostNote").textContent = t("t_hostnote", { h: d.hostname });
+  fillHw(); $("hwMode").value = String(d.hwMode); $("hwMode").onchange();
+  $("audioEn").checked = d.audio; $("volume").value = d.volume; $("v_volume").textContent = d.volume;
+  $("voicePack").checked = d.voicePack;
+  ["vc0", "vc1", "vc2"].forEach((id, i) => { $(id).value = d.voiceCnt[i]; $(id).max = d.voiceMax; });
+}
+/* 保存后稍等设备在 loop 中执行完命令，再重新读取 */
+async function saveSet(obj, msgId) {
+  try { await post("/api/settings", obj); msg(msgId, t("saved"), "ok"); setTimeout(() => loadSettings(true), 700); }
+  catch (e) { msg(msgId, (e.message || t("failed")), "err"); }
+}
+const IPRE = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+$("pcSave").onclick = () => {
+  const pcs = [];
+  for (const r of $("pcRows").querySelectorAll(".pcrow")) {
+    const ip = r.querySelector(".pip").value.trim(), port = Number(r.querySelector(".pport").value);
+    if (!ip) continue;
+    if (!IPRE.test(ip) || !(port >= 1 && port <= 65535)) { msg("pcMsg", t("t_badip"), "err"); return; }
+    pcs.push({ ip, port });
+  }
+  saveSet({ pcs }, "pcMsg");
+};
+$("timeSave").onclick = () => {
+  const sel = $("tzSel").value, tz = sel === "__custom" ? $("tzCustom").value.trim() : sel;
+  if (!tz) return;
+  saveSet({ tz, ntp1: $("ntp1").value.trim(), ntp2: $("ntp2").value.trim() }, "timeMsg");
+};
+$("timeSync").onclick = async () => {
+  try { await post("/api/time/sync"); msg("timeMsg", t("t_syncing"), "ok"); setTimeout(() => loadSettings(false), 3000); }
+  catch (e) { msg("timeMsg", t("reqfail"), "err"); }
+};
+$("dispSave").onclick = () => {
+  const s = Number($("scrollSec").value);
+  saveSet({ autoScroll: $("autoScroll").checked, scrollSec: Math.min(3600, Math.max(1, s | 0)) }, "dispMsg");
+};
+$("hostSave").onclick = () => {
+  const h = $("hostname").value.trim().toLowerCase();
+  if (!/^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(h)) { msg("hostMsg", t("t_badhost"), "err"); return; }
+  saveSet({ hostname: h }, "hostMsg");
+};
+$("audioSave").onclick = () => {
+  const o = { hwMode: Number($("hwMode").value), audio: $("audioEn").checked, volume: Number($("volume").value) };
+  if (o.hwMode === 5) { o.voicePack = $("voicePack").checked; o.voiceCnt = ["vc0", "vc1", "vc2"].map(id => Math.max(1, Number($(id).value) | 0)); }
+  saveSet(o, "audioMsg");
+};
+PAGES.set = {
+  enter() { loadSettings(true); setTimer = setInterval(() => loadSettings(false), 5000); },
+  leave() { clearInterval(setTimer); setTimer = null; }
+};
+
 /* ============ 系统 ============ */
 async function loadInfo() {
   try {
@@ -565,6 +734,11 @@ function applyLang() {
   const wb = $("wb_mode").value;
   fillWb(); $("wb_mode").value = wb || "0";
   if (lastNow) renderNow(lastNow);
+  if (setCfg) {
+    const hv = $("hwMode").value; fillHw(); $("hwMode").value = hv;
+    $("hostNote").textContent = t("t_hostnote", { h: setCfg.hostname });
+    renderTimeKv(setCfg);
+  }
 }
 $("lang").onclick = () => { lang = lang === "zh" ? "en" : "zh"; localStorage.setItem("pcdash_lang", lang); applyLang(); if (curPage === "sys") loadInfo(); };
 applyLang();

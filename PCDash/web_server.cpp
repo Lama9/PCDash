@@ -9,6 +9,7 @@
 #include <esp_system.h>
 #include <esp_heap_caps.h>
 #include <stdarg.h>
+#include <ArduinoJson.h>
 
 #include "config.h"
 #include "data_model.h"
@@ -22,9 +23,29 @@ extern AppState    app;
 extern CCStatus    ccStatus;
 extern char        pc_ips[MAX_PC_COUNT][16];
 extern bool        wifi_isConnected();
+extern byte        pc_ip_count;
+extern uint16_t    pc_ports[MAX_PC_COUNT];
+extern void        wifi_handleCommand(const String& cmd);
+extern const char* net_hostname();
+extern const char* ntp_tz();
+extern const char* ntp_server1();
+extern const char* ntp_server2();
+extern uint32_t    ntp_lastSync();
 
 static httpd_handle_t    s_httpd    = NULL;
 static volatile uint32_t s_rebootAt = 0;     // 延时重启时刻（0 = 无）
+
+// ── 设置命令队列：httpd 线程只投递与串口相同格式的命令，由 loop() 执行 ──
+#define WEB_CMD_LEN   160
+#define WEB_CMD_DEPTH 16
+static QueueHandle_t s_cmdQueue = NULL;
+
+static bool _queue_cmd(const String& cmd) {
+    if (!s_cmdQueue || cmd.length() >= WEB_CMD_LEN) return false;
+    char buf[WEB_CMD_LEN];
+    strlcpy(buf, cmd.c_str(), sizeof(buf));
+    return xQueueSend(s_cmdQueue, buf, 0) == pdTRUE;
+}
 
 // ── JSON 拼接工具（缓冲区优先放 PSRAM）──────────────────────────
 struct JBuf {
@@ -187,13 +208,115 @@ static esp_err_t _info_handler(httpd_req_t* req) {
           (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
     j.add(",\"psram\":%u,\"psramTotal\":%u", (unsigned)ESP.getFreePsram(), (unsigned)ESP.getPsramSize());
     j.add(",\"mac\":\"%s\",\"hostname\":", WiFi.macAddress().c_str());
-    j.str(WiFi.getHostname());
+    j.str((String(net_hostname()) + ".local").c_str());
     j.add(",\"reset\":\"%s\"", _reset_reason());
     const bool conn = wifi_isConnected();
     j.add(",\"wifi\":{\"connected\":%s,\"ssid\":", conn ? "true" : "false");
     j.str(conn ? WiFi.SSID().c_str() : "");
     j.add(",\"ip\":\"%s\",\"rssi\":%d}}", conn ? WiFi.localIP().toString().c_str() : "", conn ? (int)WiFi.RSSI() : 0);
     return _send_jbuf(req, j);
+}
+
+// ── /api/settings：读取 / 修改设置 ───────────────────────────────
+static esp_err_t _settings_get_handler(httpd_req_t* req) {
+    JBuf j(2048);
+    j.add("{\"pcs\":[");
+    for (int i = 0; i < pc_ip_count && i < MAX_PC_COUNT; i++) {
+        j.add("%s{\"ip\":", i ? "," : ""); j.str(pc_ips[i]);
+        j.add(",\"port\":%u}", (unsigned)pc_ports[i]);
+    }
+    j.add("],\"maxPc\":%d,\"defPort\":%d", MAX_PC_COUNT, DEFAULT_HTTP_PORT);
+    j.add(",\"autoScroll\":%s,\"scrollSec\":%u", app.autoScroll ? "true" : "false", (unsigned)app.autoScrollSec);
+    j.add(",\"hwMode\":%u,\"audio\":%s,\"volume\":%u,\"voicePack\":%s",
+          (unsigned)app.hardwareMode, app.audioEnabled ? "true" : "false", (unsigned)app.audioVolume,
+          app.mp3VoicePack ? "true" : "false");
+    j.add(",\"voiceCnt\":[%u,%u,%u],\"voiceMax\":%d", app.voiceCntSuccess, app.voiceCntBusy,
+          app.voiceCntAlarm, MP3_VOICE_MAX_COUNT);
+    j.add(",\"hostname\":"); j.str(net_hostname());
+    j.add(",\"tz\":");       j.str(ntp_tz());
+    j.add(",\"ntp1\":");     j.str(ntp_server1());
+    j.add(",\"ntp2\":");     j.str(ntp_server2());
+    const uint32_t last = ntp_lastSync();
+    const time_t   utc  = time(nullptr);
+    j.add(",\"timeValid\":%s,\"lastSyncAgo\":%ld", timeStatus() != timeNotSet ? "true" : "false",
+          last ? (long)(utc - last) : -1L);
+    if (timeStatus() != timeNotSet) {
+        time_t t = now();
+        j.add(",\"time\":\"%04d-%02d-%02d %02d:%02d:%02d\"", year(t), month(t), day(t), hour(t), minute(t), second(t));
+    }
+    j.add("}");
+    return _send_jbuf(req, j);
+}
+
+// 读取请求体（上限 maxLen-1 字节）
+static int _read_body(httpd_req_t* req, char* buf, size_t maxLen) {
+    if (req->content_len == 0 || req->content_len >= maxLen) return -1;
+    size_t got = 0;
+    while (got < req->content_len) {
+        int r = httpd_req_recv(req, buf + got, req->content_len - got);
+        if (r <= 0) return -1;
+        got += (size_t)r;
+    }
+    buf[got] = '\0';
+    return (int)got;
+}
+
+// POST /api/settings  body: JSON，只需包含要修改的字段。
+// 每个字段翻译成与串口一致的命令投递到 loop()，值未变化的字段不投递（避免重复写 EEPROM / 播放提示音）
+static esp_err_t _settings_post_handler(httpd_req_t* req) {
+    char body[1024];
+    if (_read_body(req, body, sizeof(body)) < 0)
+        return web_send_json(req, "400 Bad Request", "{\"ok\":false,\"error\":\"body\"}");
+    JsonDocument doc;
+    if (deserializeJson(doc, body))
+        return web_send_json(req, "400 Bad Request", "{\"ok\":false,\"error\":\"json\"}");
+
+    int queued = 0;
+    bool fail = false;
+    auto q = [&](const String& c) { if (_queue_cmd(c)) queued++; else fail = true; };
+
+    if (doc["pcs"].is<JsonArray>()) {
+        String c = "PCLIST:";
+        int n = 0;
+        for (JsonObject o : doc["pcs"].as<JsonArray>()) {
+            const char* ip = o["ip"] | "";
+            if (!ip[0]) continue;
+            c += (n++ ? "," : "");
+            c += ip; c += ":"; c += (int)(o["port"] | DEFAULT_HTTP_PORT);
+        }
+        q(c);
+    }
+    if (doc["autoScroll"].is<bool>() && doc["autoScroll"].as<bool>() != app.autoScroll)
+        q(String("AUTOSCROLL:") + (doc["autoScroll"].as<bool>() ? "1" : "0"));
+    if (doc["scrollSec"].is<int>() && doc["scrollSec"].as<int>() != app.autoScrollSec)
+        q(String("SCROLLTIME:") + doc["scrollSec"].as<int>());
+    if (doc["hwMode"].is<int>() && doc["hwMode"].as<int>() != app.hardwareMode)
+        q(String("MODE:") + doc["hwMode"].as<int>());
+    if (doc["audio"].is<bool>() && doc["audio"].as<bool>() != app.audioEnabled)
+        q(String("AUDIO:") + (doc["audio"].as<bool>() ? "1" : "0"));
+    if (doc["volume"].is<int>() && doc["volume"].as<int>() != app.audioVolume)
+        q(String("VOL:") + doc["volume"].as<int>());
+    if (doc["voicePack"].is<bool>() && doc["voicePack"].as<bool>() != app.mp3VoicePack)
+        q(String("VOICE:") + (doc["voicePack"].as<bool>() ? "1" : "0"));
+    if (doc["voiceCnt"].is<JsonArray>() && doc["voiceCnt"].size() == 3) {
+        int a = doc["voiceCnt"][0], b = doc["voiceCnt"][1], c = doc["voiceCnt"][2];
+        if (a != app.voiceCntSuccess || b != app.voiceCntBusy || c != app.voiceCntAlarm)
+            q(String("VOICECOUNT:") + a + "," + b + "," + c);
+    }
+    if (doc["hostname"].is<const char*>() && strcmp(doc["hostname"].as<const char*>(), net_hostname()) != 0)
+        q(String("HOSTNAME:") + doc["hostname"].as<const char*>());
+    if (doc["tz"].is<const char*>()) {
+        String c = String("TIMECFG:") + doc["tz"].as<const char*>() + "|" + (doc["ntp1"] | "") + "|" + (doc["ntp2"] | "");
+        if (c.indexOf('\n') < 0) q(c);
+    }
+
+    char resp[64];
+    snprintf(resp, sizeof(resp), "{\"ok\":%s,\"queued\":%d}", fail ? "false" : "true", queued);
+    return web_send_json(req, fail ? "503 Service Unavailable" : "200 OK", resp);
+}
+
+static esp_err_t _timesync_handler(httpd_req_t* req) {
+    return web_send_json(req, _queue_cmd("TIMESYNC") ? "200 OK" : "503 Service Unavailable", "{\"ok\":true}");
 }
 
 static esp_err_t _reboot_handler(httpd_req_t* req) {
@@ -223,6 +346,9 @@ static void _start(void) {
     web_server_register("/api/now",        HTTP_GET,  _now_handler);
     web_server_register("/api/info",       HTTP_GET,  _info_handler);
     web_server_register("/api/reboot",     HTTP_POST, _reboot_handler);
+    web_server_register("/api/settings",   HTTP_GET,  _settings_get_handler);
+    web_server_register("/api/settings",   HTTP_POST, _settings_post_handler);
+    web_server_register("/api/time/sync",  HTTP_POST, _timesync_handler);
     web_server_register("/screenshot.bmp", HTTP_GET,  screenshot_http_handler);
     camera_server_register_routes();
 
@@ -231,7 +357,15 @@ static void _start(void) {
 }
 
 void web_server_poll(void) {
+    if (!s_cmdQueue) s_cmdQueue = xQueueCreate(WEB_CMD_DEPTH, WEB_CMD_LEN);
     if (s_httpd == NULL && wifi_isConnected()) _start();
+
+    // 执行网页投递的设置命令（与串口命令同一入口）
+    char cmd[WEB_CMD_LEN];
+    while (s_cmdQueue && xQueueReceive(s_cmdQueue, cmd, 0) == pdTRUE) {
+        Serial.printf("[WEB] 执行设置: %s\n", cmd);
+        wifi_handleCommand(String(cmd));
+    }
 
     if (s_rebootAt && (int32_t)(millis() - s_rebootAt) >= 0) {
         Serial.println("[WEB] 网页请求重启...");

@@ -257,6 +257,33 @@ void settings_savePort(byte index, uint16_t port) {
   yield();
 }
 
+// 整体替换 PC 槽位列表（网页设置用，n=0 表示清空）
+void settings_savePCList(const char ips[][16], const uint16_t* ports, byte n) {
+  if (n > MAX_PC_COUNT) n = MAX_PC_COUNT;
+  for (byte p = 0; p < MAX_PC_COUNT; p++) {
+    if (p < n) {
+      strlcpy(pc_ips[p], ips[p], 16);
+      pc_ports[p] = ports[p] ? ports[p] : DEFAULT_HTTP_PORT;
+    } else {
+      memset(pc_ips[p], 0, 16);
+      pc_ports[p] = DEFAULT_HTTP_PORT;
+    }
+    int base = EEPROM_PC1_IP_ADDR + p * 16;
+    for (int i = 0; i < 16; i++) {
+      EEPROM.write(base + i, (i < (int)strlen(pc_ips[p])) ? (uint8_t)pc_ips[p][i] : 0);
+    }
+    int addr = EEPROM_PORTS_ADDR + p * 2;
+    EEPROM.write(addr,     pc_ports[p] & 0xFF);
+    EEPROM.write(addr + 1, (pc_ports[p] >> 8) & 0xFF);
+  }
+  pc_ip_count = n;
+  EEPROM.write(EEPROM_PCCOUNT_ADDR, pc_ip_count);
+  EEPROM.write(EEPROM_MAGIC_ADDR, EEPROM_MAGIC_VALUE);
+  EEPROM.commit();
+  yield();
+  Serial.printf("[Settings] PC 列表已保存: %d 台\n", pc_ip_count);
+}
+
 // 删除指定槽位，后续槽位前移，同步更新 IP / PORT / EEPROM
 void settings_deletePC(byte index) {
   if (index >= pc_ip_count) return;

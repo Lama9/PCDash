@@ -105,6 +105,11 @@ static_assert(!PIN_IS_OPI_PSRAM(DHT11_PIN) && !PIN_IS_OPI_PSRAM(PIN_BUZZER_PWM) 
 #endif
 
 // ======== NTP 时间同步 ========
+// 网络与时间默认值（可在网页「设置」中修改，保存在 NVS 命名空间 "net"）
+#define NET_DEFAULT_HOST   "pcdash"            // mDNS：http://pcdash.local
+#define NET_DEFAULT_TZ     "CST-8"             // POSIX 时区，UTC+8
+#define NET_DEFAULT_NTP1   "ntp.aliyun.com"
+#define NET_DEFAULT_NTP2   "cn.pool.ntp.org"
 #define NTP_SERVER         "ntp6.aliyun.com"
 #define NTP_LOCAL_PORT     8000
 #define NTP_TIMEZONE       8       // 东八区 UTC+8
@@ -144,7 +149,8 @@ static_assert(!PIN_IS_OPI_PSRAM(DHT11_PIN) && !PIN_IS_OPI_PSRAM(PIN_BUZZER_PWM) 
 // ======== 背景图片 ========
 #define BG_SPIFFS_PATH      "/bg.jpg"   // SPIFFS 存储路径
 #define BG_DOWNLOAD_TIMEOUT 10000       // 下载超时（毫秒）
-#define EEPROM_BGHASH_ADDR  131         // 背景图哈希（8 字节，131-138）
+// 背景图哈希（8 字节，160-167）。原地址 131 与端口表 129-134 重叠（PC2/PC3 端口被覆盖），已迁移
+#define EEPROM_BGHASH_ADDR  160
 // 用于精灵透明叠加的魔法色（不会出现在正常 UI 中）
 #define UI_TRANSPARENT      0x0120
 

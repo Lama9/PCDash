@@ -199,6 +199,79 @@ void wifi_handleCommand(const String &cmd) {
     }
     Serial.flush();
   }
+  // PCLIST:ip[:port],ip[:port],... — 整体替换 PC 槽位列表并重启 Poll Task（网页设置用；PCLIST: 清空）
+  else if (cmd.startsWith("PCLIST:")) {
+    char ips[MAX_PC_COUNT][16] = {};
+    uint16_t ports[MAX_PC_COUNT] = {};
+    byte n = 0;
+    bool ok = true;
+    String s = cmd.substring(7);
+    int start = 0;
+    while (start < (int)s.length()) {
+      int c = s.indexOf(',', start);
+      if (c < 0) c = s.length();
+      String item = s.substring(start, c);
+      item.trim();
+      start = c + 1;
+      if (item.length() == 0) continue;
+      if (n >= MAX_PC_COUNT) { ok = false; break; }
+      int colon = item.indexOf(':');
+      String ip = colon > 0 ? item.substring(0, colon) : item;
+      long port = colon > 0 ? item.substring(colon + 1).toInt() : DEFAULT_HTTP_PORT;
+      IPAddress tmp;
+      if (!tmp.fromString(ip) || port <= 0 || port > 65535) { ok = false; break; }
+      strlcpy(ips[n], ip.c_str(), 16);
+      ports[n] = (uint16_t)port;
+      n++;
+    }
+    if (!ok) {
+      Serial.printf("[CMD] PCLIST 格式错误（最多 %d 台），应为 PCLIST:192.168.1.10:18266,192.168.1.11\n", MAX_PC_COUNT);
+    } else {
+      wifi_stopPollTasks();
+      // 被移除的 IP：清理其运行时数据槽
+      xSemaphoreTake(g_data_mutex, portMAX_DELAY);
+      for (byte i = 0; i < pc_ip_count; i++) {
+        bool keep = false;
+        for (byte j = 0; j < n; j++) if (strcmp(pc_ips[i], ips[j]) == 0) keep = true;
+        if (!keep && pc_ips[i][0]) datahub_deleteByIP(pc_ips[i]);
+      }
+      xSemaphoreGive(g_data_mutex);
+      settings_savePCList(ips, ports, n);
+      wifi_startPollTasks();
+      Serial.printf("[CMD] PCLIST OK: %d 台\n", n);
+    }
+    Serial.flush();
+  }
+  // HOSTNAME:name — 设置主机名（mDNS http://name.local）
+  else if (cmd.length() >= 9 && cmd.substring(0, 9).equalsIgnoreCase("HOSTNAME:")) {
+    String h = cmd.substring(9);
+    h.trim();
+    if (net_setHostname(h.c_str())) Serial.printf("[CMD] HOSTNAME OK: http://%s.local\n", net_hostname());
+    else Serial.println("[CMD] HOSTNAME 无效：只允许小写字母、数字、连字符，1~32 字符");
+    Serial.flush();
+  }
+  // TIMECFG:tz|ntp1|ntp2 — 设置时区（POSIX 格式）与 NTP 服务器（用 | 分隔，因 TZ 串可能含逗号）
+  else if (cmd.length() >= 8 && cmd.substring(0, 8).equalsIgnoreCase("TIMECFG:")) {
+    String s = cmd.substring(8);
+    int a = s.indexOf('|');
+    int b = (a >= 0) ? s.indexOf('|', a + 1) : -1;
+    String tz   = (a >= 0) ? s.substring(0, a) : s;
+    String ntp1 = (a >= 0) ? s.substring(a + 1, b >= 0 ? b : s.length()) : "";
+    String ntp2 = (b >= 0) ? s.substring(b + 1) : "";
+    tz.trim(); ntp1.trim(); ntp2.trim();
+    if (tz.length() == 0 || tz.length() > 47 || ntp1.length() > 47 || ntp2.length() > 47) {
+      Serial.println("[CMD] TIMECFG 格式错误，应为 TIMECFG:CST-8|ntp.aliyun.com|cn.pool.ntp.org");
+    } else {
+      ntp_setConfig(tz.c_str(), ntp1.c_str(), b >= 0 ? ntp2.c_str() : nullptr);
+      Serial.println("[CMD] TIMECFG OK");
+    }
+    Serial.flush();
+  }
+  // TIMESYNC — 立即重新同步 NTP
+  else if (cmd.equalsIgnoreCase("TIMESYNC")) {
+    ntp_syncNow();
+    Serial.flush();
+  }
   // STATUS — 打印系统全状态
   else if (cmd.equalsIgnoreCase("STATUS")) {
     unsigned long sec = millis() / 1000;
@@ -575,6 +648,10 @@ void wifi_handleCommand(const String &cmd) {
     Serial.println("  PCIP:index,ip            - 设置槽位 PC IP (0-2, 如 PCIP:0,192.168.1.100)");
     Serial.println("  PORT:index,port          - 设置槽位 HTTP 轮询端口 (0-2, 默认 18266, 如 PORT:0,18266)");
     Serial.println("  DELPC:index              - 删除槽位 PC 配置并重排 (如 DELPC:0)");
+    Serial.println("  PCLIST:ip[:port],...     - 整体替换 PC 列表并重启轮询 (如 PCLIST:192.168.1.10,192.168.1.11:18266)");
+    Serial.println("  HOSTNAME:name            - 设置主机名 (mDNS: http://name.local，默认 pcdash)");
+    Serial.println("  TIMECFG:tz|ntp1|ntp2     - 设置 POSIX 时区与 NTP 服务器 (如 TIMECFG:CST-8|ntp.aliyun.com|cn.pool.ntp.org)");
+    Serial.println("  TIMESYNC                 - 立即重新同步 NTP 时间");
     Serial.println("  STATUS                   - 打印系统全量运行状态与诊断信息");
     Serial.println("  PREV / PAGE:PREV         - 翻到上一页（上一台设备）");
     Serial.println("  NEXT / PAGE:NEXT         - 翻到下一页（下一台设备）");

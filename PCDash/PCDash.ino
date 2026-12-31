@@ -64,6 +64,8 @@ extern void dht_sensor_poll(void);
 extern void wifi_init(void);
 extern void wifi_poll(void);
 extern void wifi_startPollTasks(void);
+extern void net_begin(void);
+extern void net_poll(void);
 
 // serial_recv.ino 提供
 extern void serial_receive(void);
@@ -133,6 +135,7 @@ void setup() {
     dht_sensor_setup();
 
     // WiFi / NTP
+    net_begin();             // 加载主机名（须在 WiFi 连接前设置）
     wifi_init();
     wifi_startPollTasks();   // 为每台 PC 启动独立 Poll Task（Core0）
     web_server_poll();       // 若已连上 WiFi，启动网页服务（含按需摄像头，默认不开启摄像头）
@@ -157,6 +160,7 @@ void loop() {
     // ── 数据接收 & 网络 ──────────────────────────────────────
     serial_receive();
     wifi_poll();
+    net_poll();
     web_server_poll();
     camera_server_poll();
     datahub_checkTimeout();

@@ -28,6 +28,18 @@ CAM = {"active": False, "framesize": 8, "quality": 10, "brightness": 0, "contras
        "sharpness": 1, "ae_level": 0, "wb_mode": 0, "lenc": 1, "aec2": 1, "vflip": 1, "hmirror": 0, "focus": 0}
 
 
+SETTINGS = {"pcs": [{"ip": "192.168.11.66", "port": 18266}, {"ip": "192.168.11.69", "port": 18266}], "maxPc": 3,
+            "defPort": 18266, "autoScroll": False, "scrollSec": 3, "hwMode": 5, "audio": True, "volume": 25,
+            "voicePack": True, "voiceCnt": [8, 8, 8], "voiceMax": 99, "hostname": "pcdash", "tz": "CST-8",
+            "ntp1": "ntp.aliyun.com", "ntp2": "cn.pool.ntp.org", "lastSync": time.time() - 120}
+
+
+def settings_json():
+    d = {k: v for k, v in SETTINGS.items() if k != "lastSync"}
+    d.update(timeValid=True, time=time.strftime("%Y-%m-%d %H:%M:%S"), lastSyncAgo=int(time.time() - SETTINGS["lastSync"]))
+    return d
+
+
 def now_json():
     t = time.time()
     lt = time.localtime(t)
@@ -114,6 +126,8 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, now_json())
         if p == "/api/info":
             return self.send(200, info_json())
+        if p == "/api/settings":
+            return self.send(200, settings_json())
         if p == "/screenshot.bmp":
             return self.send(200, screenshot_bmp(), "image/bmp")
         if p == "/api/camera/status":
@@ -149,6 +163,15 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/camera/af":
             return self.send(200, {"ok": True, "af_focused": True})
         if p == "/api/reboot":
+            return self.send(200, {"ok": True})
+        if p == "/api/settings":
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(n) or b"{}")
+            print("[MOCK] 设置:", body)
+            SETTINGS.update({k: v for k, v in body.items() if k in SETTINGS})
+            return self.send(200, {"ok": True, "queued": len(body)})
+        if p == "/api/time/sync":
+            SETTINGS["lastSync"] = time.time()
             return self.send(200, {"ok": True})
         self.send(404, {"error": "not found"})
 

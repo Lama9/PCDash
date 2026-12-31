@@ -1,57 +1,91 @@
-// ntp.ino — NTP 时间同步（基于 TimeLib + WiFiUdp）
+// ntp.ino — 时间同步（ESP-IDF SNTP + POSIX 时区，参考 DHTProject）
+// 系统时钟由 SNTP 维护（UTC），TimeLib 通过 sync provider 读取本地时间，
+// 现有界面代码中的 hour()/minute()/now() 无需改动。
+// 时区与 NTP 服务器保存在 NVS 命名空间 "net"（tz / ntp1 / ntp2），网页「设置」可改。
 
-#include <WiFiUdp.h>
 #include <TimeLib.h>
+#include <Preferences.h>
+#include <esp_sntp.h>
 
-static WiFiUDP ntpUdp;
-static const int NTP_PKT_SIZE = 48;
-static byte ntpBuf[NTP_PKT_SIZE];
+static char s_tz[48]   = NET_DEFAULT_TZ;
+static char s_ntp1[48] = NET_DEFAULT_NTP1;
+static char s_ntp2[48] = NET_DEFAULT_NTP2;
+static bool s_ntpStarted = false;
+static volatile uint32_t s_lastSync = 0;      // 最近一次 SNTP 同步成功的 UTC 时间戳
 
-static void ntp_sendPacket(IPAddress &addr) {
-  memset(ntpBuf, 0, NTP_PKT_SIZE);
-  ntpBuf[0]  = 0b11100011;
-  ntpBuf[1]  = 0;
-  ntpBuf[2]  = 6;
-  ntpBuf[3]  = 0xEC;
-  ntpBuf[12] = 49;
-  ntpBuf[13] = 0x4E;
-  ntpBuf[14] = 49;
-  ntpBuf[15] = 52;
-  ntpUdp.beginPacket(addr, 123);
-  ntpUdp.write(ntpBuf, NTP_PKT_SIZE);
-  ntpUdp.endPacket();
+// SNTP 同步完成回调（lwIP 线程中执行，只记录时间）
+static void ntp_onSync(struct timeval*) {
+  s_lastSync = (uint32_t)time(nullptr);
 }
 
-static time_t ntp_getTime() {
-  IPAddress serverIP;
-  while (ntpUdp.parsePacket() > 0);
-  WiFi.hostByName(NTP_SERVER, serverIP);
-  ntp_sendPacket(serverIP);
-
-  uint32_t t0 = millis();
-  while (millis() - t0 < 1500) {
-    if (ntpUdp.parsePacket() >= NTP_PKT_SIZE) {
-      ntpUdp.read(ntpBuf, NTP_PKT_SIZE);
-      unsigned long secs = (unsigned long)ntpBuf[40] << 24
-                         | (unsigned long)ntpBuf[41] << 16
-                         | (unsigned long)ntpBuf[42] << 8
-                         |  ntpBuf[43];
-      time_t t = secs - 2208988800UL + NTP_TIMEZONE * SECS_PER_HOUR;
-      Serial.printf("[NTP] 同步成功: %02d:%02d:%02d\n", hour(t), minute(t), second(t));
-      return t;
-    }
-  }
-  Serial.println("[NTP] 同步失败");
-  return 0;
+// TimeLib 时间源：系统 UTC → 本地时间（时钟未同步时返回 0）
+static time_t ntp_localProvider() {
+  time_t t = time(nullptr);
+  if (t < 1700000000) return 0;
+  struct tm lt;
+  localtime_r(&t, &lt);
+  tmElements_t e;
+  e.Second = lt.tm_sec;
+  e.Minute = lt.tm_min;
+  e.Hour   = lt.tm_hour;
+  e.Wday   = lt.tm_wday + 1;
+  e.Day    = lt.tm_mday;
+  e.Month  = lt.tm_mon + 1;
+  e.Year   = CalendarYrToTm(lt.tm_year + 1900);
+  return makeTime(e);
 }
 
+static void ntp_loadConfig() {
+  Preferences p;
+  p.begin("net", true);
+  if (!p.getString("tz",   s_tz,   sizeof(s_tz)))   strlcpy(s_tz,   NET_DEFAULT_TZ,   sizeof(s_tz));
+  if (!p.getString("ntp1", s_ntp1, sizeof(s_ntp1))) strlcpy(s_ntp1, NET_DEFAULT_NTP1, sizeof(s_ntp1));
+  if (!p.getString("ntp2", s_ntp2, sizeof(s_ntp2))) strlcpy(s_ntp2, NET_DEFAULT_NTP2, sizeof(s_ntp2));
+  p.end();
+}
+
+static void ntp_apply() {
+  sntp_set_time_sync_notification_cb(ntp_onSync);
+  configTzTime(s_tz, s_ntp1, s_ntp2[0] ? s_ntp2 : nullptr);
+  setSyncProvider(ntp_localProvider);
+  setSyncInterval(10);     // TimeLib 每 10 秒读一次系统时钟（不产生网络请求）
+}
+
+// WiFi 连上后调用（重复调用无副作用）
 void ntp_init() {
-  ntpUdp.begin(NTP_LOCAL_PORT);
-  setSyncProvider(ntp_getTime);
-  setSyncInterval(NTP_SYNC_INTERVAL);
-  Serial.printf("[NTP] 已启动，服务器: %s\n", NTP_SERVER);
+  if (s_ntpStarted) return;
+  s_ntpStarted = true;
+  ntp_loadConfig();
+  ntp_apply();
+  Serial.printf("[NTP] 已启动: 时区=%s 服务器=%s / %s\n", s_tz, s_ntp1, s_ntp2);
 }
 
 bool ntp_ready() {
   return timeStatus() != timeNotSet;
 }
+
+// 修改并保存时区 / NTP 服务器（空串表示不修改；ntp2 可为空串清除）
+void ntp_setConfig(const char* tz, const char* ntp1, const char* ntp2) {
+  Preferences p;
+  p.begin("net", false);
+  if (tz && *tz)     { strlcpy(s_tz, tz, sizeof(s_tz));       p.putString("tz", s_tz); }
+  if (ntp1 && *ntp1) { strlcpy(s_ntp1, ntp1, sizeof(s_ntp1)); p.putString("ntp1", s_ntp1); }
+  if (ntp2)          { strlcpy(s_ntp2, ntp2, sizeof(s_ntp2)); p.putString("ntp2", s_ntp2); }
+  p.end();
+  if (s_ntpStarted) ntp_apply();
+  else { setenv("TZ", s_tz, 1); tzset(); }
+  now();   // 让 TimeLib 立即按新时区刷新
+  Serial.printf("[NTP] 配置已保存: 时区=%s 服务器=%s / %s\n", s_tz, s_ntp1, s_ntp2);
+}
+
+// 立即重新同步
+void ntp_syncNow() {
+  if (!s_ntpStarted) { Serial.println("[NTP] 尚未联网，无法同步"); return; }
+  sntp_restart();
+  Serial.println("[NTP] 已请求立即同步");
+}
+
+const char* ntp_tz()       { return s_tz; }
+const char* ntp_server1()  { return s_ntp1; }
+const char* ntp_server2()  { return s_ntp2; }
+uint32_t    ntp_lastSync() { return s_lastSync; }
