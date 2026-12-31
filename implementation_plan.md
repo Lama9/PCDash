@@ -3,6 +3,10 @@
 > **变更记录**  
 > 日期：2026-12-31  
 > 修改模型：Claude Opus 5.5  
+> 变更内容：新增第 7 节，记录 PSRAM 启用后的 LVGL 刷新与截图优化（提交 `09028a6`）。  
+>
+> 日期：2026-12-31  
+> 修改模型：Claude Opus 5.5  
 > 变更内容：方案 B（开启 OPI PSRAM）已落地——外设引脚迁至 GPIO19/20/48，摄像头帧缓冲迁入 PSRAM，新增高清截图接口；新增第 6 节记录方案 B 的根因、改动与实测；第 1、3 节中方案 A 的描述标注为历史。  
 >
 > 日期：2026-12-22  
@@ -135,3 +139,38 @@ PRD 早先记录的"Core 3.x OPI 兼容性问题（RTCWDT_RTC_RST）"应为同�
 - [x] 预览 VGA/HD，截图 XGA/UXGA/FHD/QXGA/QSXGA 全部成功，QSXGA 约 335KB / 2~2.7s
 - [x] 网页实测：截图下载、分辨率下拉框正常
 - [ ] 遗留：画面偏绿，调白平衡模式无改善，暂不处理
+
+## 7. PSRAM 启用后的 LVGL 与截图优化（2026-12-31 已落地）
+
+对应提交：`09028a6`。详细设计见 PRD v1.5 §6.5、§6.7~6.9。
+
+### 7.1 问题定位
+
+```mermaid
+flowchart TD
+    A[PERF: 主屏 LVGL 约 750ms/s, 推屏 860KB/s] --> B{FULL 模式整屏渲染?}
+    B -->|改 PARTIAL 后仍 766KB/s| C[app_binddata 每 200ms 无条件 set_text / set_bar 动画]
+    C --> D[改为值变化才设置 → 约 6KB/s]
+    A --> E[触摸 Pressed 内两次 delay 1ms]
+    E --> F[先读原始坐标预判 → 3.7ms/s]
+```
+
+### 7.2 改动清单
+
+| 步骤 | 文件 | 改动 |
+|------|------|------|
+| 1 | `drivers/lv_port_disp.cpp` | FULL → PARTIAL，40 行内部 RAM 单缓冲同步推屏；SPI DMA 路径保留，`ENABLE_SPI_DMA=false` |
+| 2 | `app_binddata.cpp` | 新增 `set_text_if_changed` / `set_bar_if_changed` / `set_bg_color_if_changed`，替换全部 setter 调用 |
+| 3 | `drivers/lv_port_indev.cpp` | `ReadRawX/ReadRawY` 快速预判未按下 |
+| 4 | `lv_conf.h` | `BOARD_HAS_PSRAM` 时 LVGL 池 128KB 放 PSRAM |
+| 5 | `screenshot.cpp/.h` | PSRAM 150KB 影子帧缓冲；HTTP/串口截图不再强制重绘 |
+| 6 | `diag.ino` / `PCDash.ino` / `wifi_client.ino` | 新增 `PERF` 串口命令 |
+
+### 7.3 实测结果
+
+- [x] 主屏推屏 860KB/s → 约 6KB/s，真实渲染约 460ms/s → 约 17ms/s，loop 单次最长 174ms → 约 60ms
+- [x] 静态 RAM 114.8KB → 约 70KB；LVGL 池（PSRAM）使用约 19KB/128KB
+- [x] HTTP 截图约 0.5s；串口 SHOT 一遍完成，PC 端解码 CRC 一致
+- [x] 摄像头 QSXGA 截图、预览、启停回归正常
+- [x] 实物屏整屏显示、触摸滑动、CC 详情页进入/返回正常（用户确认）
+- [ ] SPI DMA 推屏：实测屏幕只显示前两个条带，下半屏空白（HTTP 截图却完整，因为取自影子缓冲），原因未定位，暂时关闭

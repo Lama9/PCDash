@@ -1,6 +1,7 @@
 # PCDash — 桌面PC实时监控屏幕 产品需求文档 (PRD)
 
 > **变更记录**  
+> 日期：2026-12-31 · 修改模型：Claude Opus 5.5 · LVGL 性能优化：PARTIAL 局部刷新 + 40 行同步推屏（SPI DMA 关闭）、数据绑定按值变化更新、触摸快速预判、LVGL 内存池 128KB 移至 PSRAM、截图 PSRAM 影子帧缓冲、新增 PERF 串口命令（更新 6.5/6.7/6.8，新增 6.9）  
 > 日期：2026-12-31 · 修改模型：Claude Opus 5.5 · 启用 8MB OPI PSRAM（PSRAM 崩溃根因查明为固件占用 GPIO35/36/37）；外设引脚迁移为 DHT11=GPIO19、MP3_TX/蜂鸣器/I2S_BCLK=GPIO20、MP3_RX/I2S_LRC=GPIO48；新增 3.5 Web 摄像头高清截图说明  
 > 日期：2026-11-21 · 修改模型：Gemini 3.8 Flash  
 
@@ -480,6 +481,9 @@ struct AppState {
 | `bind_dots()` | 底部页码指示点 |
 | `app_binddata_tick_clock()` | 时钟刷新（NTP 优先，串口回退） |
 | `set_bar_color()` | 进度条颜色辅助函数（绿/黄/红阈值判断） |
+| `set_text_if_changed()` / `set_bar_if_changed()` / `set_bg_color_if_changed()` | 值未变化时不调用 LVGL setter |
+
+> **按值变化更新（2026-12-31）：** `lv_label_set_text` 每次调用都会使控件失效重绘，`lv_bar_set_value(ANIM_ON)` 每次调用都会重启动画。原实现每 200ms 无条件设置约 40 个标签和 8 个进度条，主屏实测持续重绘 766KB/s。现在全部经 `set_*_if_changed()` 先比对当前值，相同则跳过，主屏推屏降到约 6KB/s。
 
 **时钟显示逻辑（NTP 优先 + 串口回退）：**
 
@@ -531,7 +535,33 @@ TFT_eSPI (SPI 驱动)
 ILI9341 TFT 屏幕
 ```
 
-LVGL 在内部 SRAM 维护 1/10 屏大小（约 15KB）的帧缓冲区，每次脏区渲染完成后通过 `pushImageDMA()` 异步 flush 到屏幕。触摸事件由 `lv_port_indev.cpp` 经 `read_cb` 回调注入 LVGL 输入子系统。
+**刷新策略（2026-12-31 起）：** `LV_DISPLAY_RENDER_MODE_PARTIAL` 局部刷新，绘制缓冲为内部 RAM 单缓冲 40 行（320×40×2B = 25.6KB），每个脏区条带渲染后由 `pushColors()` 同步推屏。flush 回调先把条带交给截图模块（`screenshot_flush_tap`），再推到屏幕。
+
+```mermaid
+sequenceDiagram
+    participant T as lv_timer_handler
+    participant R as LVGL 渲染
+    participant F as disp_flush_cb
+    participant S as 截图影子缓冲(PSRAM)
+    participant L as ILI9341
+    T->>R: 有脏区才刷新
+    loop 每个 40 行条带
+        R->>F: area + px_map
+        F->>S: screenshot_flush_tap（拷贝条带）
+        F->>L: setAddrWindow + pushColors（同步）
+        F->>R: lv_display_flush_ready
+    end
+```
+
+| 方案 | 实测结果 | 结论 |
+|------|---------|------|
+| PSRAM 全屏 FULL 模式 | 每次刷新整屏渲染+推送 150KB，LVGL 约 750ms/s，单次最长 167ms | 弃用 |
+| PARTIAL + 内部 DMA 双缓冲 + `pushPixelsDMA()` | 屏幕只显示前两个条带（约 80 行），下半屏空白；HTTP 截图因取自影子缓冲仍完整 | `ENABLE_SPI_DMA=false` 关闭，代码保留 |
+| PARTIAL + 40 行单缓冲同步推屏（当前） | 主屏推屏约 6KB/s、3ms/s，真实渲染约 17ms/s | 采用 |
+
+> 验证显示改动必须看实物屏，HTTP/串口截图不能证明屏幕显示正确。
+
+触摸事件由 `lv_port_indev.cpp` 经 `read_cb` 回调注入 LVGL 输入子系统。TFT_Touch 的 `Pressed()` 内含两次 `delay(1)` 消抖，现在先用 `ReadRawX/ReadRawY` 快速预判：原始值不在 (0, 4095) 开区间内即视为未按下，直接跳过 `Pressed()`，触摸读取开销约 3.7ms/s。
 
 ### 6.8 lv_conf.h 本地覆盖机制
 
@@ -546,6 +576,42 @@ Arduino IDE 编译时头文件搜索优先级：**sketch 根目录 > 子目录 >
 - `ui_font_shuziyahei48`（数字雅黑 48pt，仅 `0-9:`）— 时钟大字
 
 > `ui_font_shuziyahei48` 只含 11 个字符，flash 占用约 5~6 KB，远小于启用 `LV_FONT_MONTSERRAT_48`（约 40~70 KB）。
+
+**LVGL 内存池：** 有 PSRAM（`BOARD_HAS_PSRAM`，FQBN `PSRAM=opi` 时定义）时 `LV_MEM_SIZE=128KB`，经 `LV_MEM_POOL_ALLOC` 用 `heap_caps_malloc(MALLOC_CAP_SPIRAM)` 分配到 PSRAM；无 PSRAM 时保持 44KB 静态数组。静态 RAM 由 114.8KB 降到约 70KB，池实际使用约 19KB。
+
+### 6.9 截图影子帧缓冲与 PERF 性能统计
+
+**截图：** 首次 flush 时在 PSRAM 申请 150KB（320×240×2B）影子帧缓冲，每个 flush 条带都拷贝进去（互斥锁保护）。
+
+- HTTP `/screenshot.bmp`：加锁拷一份快照后按 4KB 分块发送，不触发重绘，约 0.5s。
+- 串口 `SHOT`：直接从影子缓冲按 10 行一块输出，一遍完成。
+- 影子缓冲申请失败时回退到原来的"强制全屏重绘 + 截获 flush"方式。
+
+```mermaid
+flowchart LR
+    F[disp_flush_cb] -->|每个条带| SH[(影子帧缓冲<br/>PSRAM 150KB)]
+    SH -->|加锁快照| H[HTTP BMP]
+    SH -->|10 行分块| U[串口 SHOT]
+    SH -.申请失败.-> FB[回退：强制重绘截获]
+```
+
+**PERF 串口命令：** 输出自上次调用以来的统计并清零，共三行：
+
+| 行 | 内容 | 说明 |
+|----|------|------|
+| LVGL 处理 | `lv_timer_handler` 总耗时 ms/s、loop 次数与单次最大 | 含 loop 空转固定开销（约 75ms/s），不等于真实渲染 |
+| 推屏 | flush 次数、KB/s、flush 耗时 | 推屏数据量与阻塞时间 |
+| 刷新 | 刷新次数、ms/s、单次最大；触摸读取次数与 ms/s | 真实渲染负载看这一行 |
+
+**主屏优化前后（2026-12-31 实测）：**
+
+| 指标 | 优化前（PSRAM FULL） | 优化后 |
+|------|------|------|
+| 推屏数据量 | 860 KB/s | 约 6 KB/s |
+| 推屏阻塞 | 290 ms/s | 约 3 ms/s |
+| 真实渲染 | 约 460 ms/s | 约 17 ms/s |
+| loop 单次最长 | 174 ms | 约 60 ms |
+| 静态 RAM | 114.8 KB | 约 70 KB |
 
 ---
 
