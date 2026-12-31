@@ -1,8 +1,8 @@
 # PCDash — 桌面PC实时监控屏幕 产品需求文档 (PRD)
 
 > **变更记录**  
-> 日期：2026-11-21  
-> 修改模型：Gemini 3.8 Flash  
+> 日期：2026-12-31 · 修改模型：Claude Opus 5.5 · 启用 8MB OPI PSRAM（PSRAM 崩溃根因查明为固件占用 GPIO35/36/37）；外设引脚迁移为 DHT11=GPIO19、MP3_TX/蜂鸣器/I2S_BCLK=GPIO20、MP3_RX/I2S_LRC=GPIO48；新增 3.5 Web 摄像头高清截图说明  
+> 日期：2026-11-21 · 修改模型：Gemini 3.8 Flash  
 
 > **版本:** v1.5
 > **日期:** 2026-06-23
@@ -44,7 +44,7 @@ PCDash 是一款桌面PC实时硬件监控屏幕。由一块基于 ESP32-S3 MCU 
 - **天气四控件拆分:** 城市、描述、温度（Montserrat 字体，无中文字符，避免 U+B0 glyph 警告）、湿度各自独立；新增风向风力控件
 - **NTP 优先 + 串口回退:** WiFi 环境下 NTP 独立授时；无 WiFi 时自动降级为 PC 串口推送的系统时间
 - **多 PC 监控:** WiFi 模式下可同时连接多台 PC，触摸滑动切换显示
-- **DHT11 室内温湿度:** GPIO37（P8 跳帽接入），10 秒采样一次，实时显示室温/室湿；精度 ±2°C / ±5%RH；关中断保护 bit-bang 时序 + 失败自动重试 3 次 + 温度修正 -2°C
+- **DHT11 室内温湿度:** GPIO19（由 P8 飞线接入，保留板载 4.7K 上拉；2026-12-31 由 GPIO37 迁移），10 秒采样一次，实时显示室温/室湿；精度 ±2°C / ±5%RH；关中断保护 bit-bang 时序 + 失败自动重试 3 次 + 温度修正 -2°C
 - **PC 端跨平台:** Python 实现，Windows 下任务栏托盘运行，Linux 下 systemd 服务运行
 - **农历完整信息:** PC 端离线计算干支年月日、农历月日、节气，无需 API
 
@@ -108,18 +108,42 @@ PCDash 是一款桌面PC实时硬件监控屏幕。由一块基于 ESP32-S3 MCU 
 | 2 | 触摸屏 DIN (TOUCH_DIN_PIN) |
 | 41 | 触摸屏 DO (TOUCH_DO_PIN) |
 | 42 | 触摸屏 CLK (TOUCH_CLK_PIN) |
-| 37 | DHT11 数据引脚（P8 跳帽，DHT11_PIN） |
+| 19 | DHT11 数据引脚（DHT11_PIN；USB D-，原生 USB PHY 已在 setup() 关闭） |
+| 20 | MP3_TX / 蜂鸣器 PWM / I2S BCLK（各模式互斥共用；USB D+） |
+| 48 | MP3_RX / I2S LRC（各模式互斥共用；底板 D2 指示灯 + 核心板 WS2812 DI 同网络） |
+| 35 / 36 / 37 | **禁用**：OPI PSRAM 数据线（`config.h` 中 `static_assert` 禁止分配） |
 | 38 | CC 状态 LED 红（CC_LED_RED_PIN） |
 | 39 | CC 状态 LED 黄（CC_LED_YLW_PIN） |
 | 40 | CC 状态 LED 绿（CC_LED_GRN_PIN） |
 
-> **注：** 板上不存在物理按键，K1/K2/K3 定义已移除，GPIO35/36/37 已释放；GPIO37 通过 P8 跳帽接入 DHT11，不使用时拔掉跳帽可恢复空闲。
+> **注：** 板上不存在物理按键，K1/K2/K3 定义已移除。2026-12-31 起 GPIO35/36/37 让给 OPI PSRAM，原接在这三个脚上的 DHT11 与 MP3 改接 GPIO19/20/48（均在扩展板 P6 排针上，以丝印为准）。
+>
+> - **GPIO19/20** 为原生 USB D-/D+：本板只用 CH340 口（UART0），固件在 `setup()` 开头关闭 USB-Serial-JTAG 的 pad 与 D+/D- 内部上拉；应用运行期间原生 USB 口不可用，需要时按住 BOOT 上电进 ROM 下载模式。DHT11 放 GPIO19（D-）以避开 D+ 上拉对开漏总线的影响。
+> - **GPIO48** 外接 `3.3V → R5(1K) → D2 → GPIO48`，只适合推挽信号（MP3 模块 TXD、I2S LRC），不能接开漏的 DHT11（高电平会被 LED 钳位到约 1.5V）。模块回包时 D2 会微亮。
 
-> **PSRAM 注意事项:** ESP32-S3 N16R8 内置 8MB OPI PSRAM，但 Arduino ESP32 Core 3.x 对本硬件的 OPI PSRAM 初始化存在兼容性问题（RTCWDT_RTC_RST 崩溃）。当前项目维持 **PSRAM: Disabled**，320×240 LVGL 局部缓冲刷新在内部 512KB SRAM 内完全可行。
+> **PSRAM:** ESP32-S3 N16R8 内置 8MB OPI PSRAM（efuse：`Embedded PSRAM 8MB (AP_3v3)`），**已启用**，编译 FQBN 需 `PSRAM=opi`（Arduino IDE 选 "OPI PSRAM"）。
+>
+> 以前记录的"Core 3.x OPI 初始化兼容性问题（RTCWDT_RTC_RST 崩溃）"已查明根因：**固件在 GPIO35/36 上初始化 MP3 串口、在 GPIO37 上初始化 DHT11**，这三个脚正是 OPI PSRAM 的数据线，一旦被改成普通 GPIO，PSRAM/cache 总线就会损坏，表现为 `TG1WDT_SYS_RST` 循环复位（PC 落在 `panic_enable_cache`）。只拔外部接线无效，必须保证固件不触碰 35~37。
+
+```mermaid
+flowchart LR
+    subgraph OLD["迁移前（PSRAM 关闭）"]
+        A35[GPIO35] --- M1[MP3_TX / 蜂鸣器 / BCLK]
+        A36[GPIO36] --- M2[MP3_RX / LRC]
+        A37[GPIO37] --- D1[DHT11]
+    end
+    subgraph NEW["迁移后（OPI PSRAM 开启）"]
+        B20[GPIO20] --- N1[MP3_TX / 蜂鸣器 / BCLK]
+        B48[GPIO48] --- N2[MP3_RX / LRC]
+        B19[GPIO19] --- N3[DHT11]
+        P[GPIO35/36/37] --- PS[8MB OPI PSRAM]
+    end
+    OLD ==> NEW
+```
 
 ### 3.3 MCU 平台
 
-当前主平台：**ESP32-S3**（原生 USB-OTG CDC，无需外置 USB-UART 芯片）。
+当前主平台：**ESP32-S3 N16R8**（16MB Flash + 8MB OPI PSRAM）。数据与烧录走板载 CH340 口（UART0，`USE_CDC_SERIAL 0`）；原生 USB 口的 PHY 已在固件中关闭，GPIO19/20 挪作外设引脚（见 3.2）。
 
 ### 3.4 多硬件声光模式与引脚映射矩阵
 
@@ -128,15 +152,55 @@ PCDash 是一款桌面PC实时硬件监控屏幕。由一块基于 ESP32-S3 MCU 
 | 模式编号 | 模式名称 | 发声外设与引脚 | 状态指示灯与引脚 | CAM_PCLK (GPIO13) 占用情况 |
 | :--- | :--- | :--- | :--- | :--- |
 | **1** | 现有无声模式 | 无（静音） | 3 色分立 LED (R=38, Y=39, G=40) | **未占用** (摄像头完好) |
-| **2** | 蜂鸣器模式 | 无源蜂鸣器 (PWM: GPIO35) | 3 色分立 LED (R=38, Y=39, G=40) | **未占用** (摄像头完好) |
-| **3** | I2S 功放 + 现有灯 | MAX98357A (BCLK=35, LRC=36, DIN=13) | 3 色分立 LED (R=38, Y=39, G=40) | **已占用** (暂不可用摄像头) |
-| **4** | I2S 功放 + 单线灯 | MAX98357A (BCLK=35, LRC=36, DIN=39) | WS2812B 单线灯 (DIN=38) | **未占用** (摄像头与I2S完美并存) |
-| **5** | 串口 MP3 模式 | CX-SP5T (UART2: TX=35, RX=36 双向) | 3 色分立 LED (R=38, Y=39, G=40) | **未占用** (摄像头完好) |
+| **2** | 蜂鸣器模式 | 无源蜂鸣器 (PWM: GPIO20) | 3 色分立 LED (R=38, Y=39, G=40) | **未占用** (摄像头完好) |
+| **3** | I2S 功放 + 现有灯 | MAX98357A (BCLK=20, LRC=48, DIN=13) | 3 色分立 LED (R=38, Y=39, G=40) | **已占用** (暂不可用摄像头) |
+| **4** | I2S 功放 + 单线灯 | MAX98357A (BCLK=20, LRC=48, DIN=39) | WS2812B 单线灯 (DIN=38) | **未占用** (摄像头与I2S完美并存) |
+| **5** | 串口 MP3 模式 | CX-SP5T (UART2: TX=20 → 模块 RXD, RX=48 ← 模块 TXD 双向) | 3 色分立 LED (R=38, Y=39, G=40) | **未占用** (摄像头完好) |
+
+> 2026-12-31 起引脚由 35/36 迁移至 20/48（见 3.2）。日志与 `STATUS` 中的引脚号由 `PIN_STR()` 宏从 `config.h` 生成，不再写死。MP3 不回包时先检查 TX/RX 是否接反（实测踩过），再整机断电重启模块。
 
 **音效与状态联动规则：**
 - **绿灯（完成/空闲）：** 触发 `NOTIFY_SUCCESS`（模式 2 蜂鸣器: 2000Hz+2600Hz 叮咚；模式 3/4 I2S: 1500Hz+2200Hz 正弦阶梯音；模式 5 MP3: 播放根目录 `00001.mp3`）。
 - **黄灯（工作中/思考中）：** 触发 `NOTIFY_BUSY`（模式 2 蜂鸣器: 1500Hz 单声短哔；模式 3/4 I2S: 1300Hz 短音；模式 5 MP3: 播放根目录 `00002.mp3`）。
 - **红灯（异常/告警）：** 触发 `NOTIFY_ALARM`（模式 2 蜂鸣器: 1000Hz 循环 3 轮急促双嘟；模式 3/4 I2S: 800Hz 循环 3 轮双音；模式 5 MP3: 播放根目录 `00003.mp3` 内置 3 轮急促双嘟）。
+
+### 3.5 按需 Web 摄像头（OV5640）
+
+WiFi 连接后在 80 端口提供控制页（`http://<设备IP>/`），默认不初始化摄像头，网页点击开启或串口 `CAM:ON` 才 `esp_camera_init()`，空闲 3 分钟自动释放。
+
+| 项目 | 无 PSRAM | 有 PSRAM（当前） |
+|---|---|---|
+| 帧缓冲 | DRAM，`fb_count=1` | PSRAM，`fb_count=2`，`jpeg_buffer_size=1MB`（显式指定，避免切到高档时 FB-OVF） |
+| 预览分辨率 | CIF，失败降级 QVGA | 默认 VGA，最高 **HD (1280×720)** |
+| 截图分辨率 | 同预览 | 最高到传感器上限，OV5640 驱动上报 **QSXGA (2560×1920)** |
+
+**接口：**
+
+| 路径 | 方法 | 说明 |
+|---|---|---|
+| `/api/camera/status` | GET | 状态 JSON；含 `preview_max`（预览上限）与 `fs_opts`（`[[枚举值,"名称"],...]` 截图可用档位，网页据此生成下拉框） |
+| `/api/camera/start` / `stop` | POST | 开启 / 关闭摄像头 |
+| `/api/camera/capture` | GET | 当前预览档位单帧 JPEG（网页串行拉取实现预览） |
+| `/api/camera/snapshot?fs=N` | GET | 高清截图：临时切到档位 N → 丢弃过渡帧 → 返回原始 JPEG（响应头 `X-Frame-Size`）→ 恢复预览档位 |
+| `/api/camera/control?var=&val=` | GET | 参数调节；`framesize` 超过 `preview_max` 时拒绝并提示改用高清截图 |
+
+```mermaid
+sequenceDiagram
+    participant W as 网页
+    participant E as ESP32 摄像头服务
+    participant S as OV5640
+    loop 预览（VGA~HD）
+        W->>E: GET /api/camera/capture
+        E->>W: JPEG（显示耗时与 KB）
+    end
+    W->>E: GET /api/camera/snapshot?fs=23
+    E->>S: set_framesize(QSXGA) 并丢弃 3 帧
+    S->>E: 2560×1920 帧
+    E->>W: 原始 JPEG（0° 直接下载，其他角度浏览器旋转后再编码）
+    E->>S: set_framesize(预览档) 并丢弃 2 帧
+```
+
+**实测（2026-12-31，OV5640）：** 预览 VGA 约 19KB/0.3s、HD 约 44KB/0.3s；截图 XGA 41KB、UXGA 117KB、FHD 129KB、QXGA 197KB、QSXGA 约 335KB，耗时 0.8~2.7s；摄像头开启时内部堆 free≈122KB。从大档切到小档时 `cam_hal` 会打印 `FB-OVF`（过渡帧，已丢弃，不影响结果）。画面整体偏绿，调白平衡模式无改善，暂未处理。
 - **静音保护与音量控制：** 支持 `AUDIO:0` 全局静音与 `VOLUME:0~30` 音量调节。模式 5 下发 `0x18` 指令初始化为单曲播放停止模式，每次播完即停。
 
 ---
@@ -167,8 +231,8 @@ PCDash 是一款桌面PC实时硬件监控屏幕。由一块基于 ESP32-S3 MCU 
 | 天气湿度 | 同上 | 30 分钟 | %（Montserrat 字体显示） |
 | 风向风力 | 同上 | 30 分钟 | 如"东北风 3级"（拼接字符串） |
 | 城市名 | 同上 / IP 自动定位 | 定位后固定 | UTF-8 中文 |
-| **室内温度** | DHT11 本地传感器（GPIO37） | 10 秒 | °C；整数精度 ±2°C |
-| **室内湿度** | DHT11 本地传感器（GPIO37） | 10 秒 | %RH；整数精度 ±5%RH |
+| **室内温度** | DHT11 本地传感器（GPIO19） | 10 秒 | °C；整数精度 ±2°C |
+| **室内湿度** | DHT11 本地传感器（GPIO19） | 10 秒 | %RH；整数精度 ±5%RH |
 
 ### 4.2 UI 布局（单页双面板）
 
@@ -313,7 +377,7 @@ PCDash/
 ├── serial_recv.ino         # 串口接收、帧解析、JSON → MonitorData
 ├── wifi_client.ino         # WiFi 连接/重连、HTTP 轮询、多 PC 管理、串口命令
 ├── ntp.ino                 # NTP 时间同步（每 30 分钟）
-├── dht_sensor.ino          # DHT11 室内温湿度采样（GPIO37，10秒间隔）
+├── dht_sensor.ino          # DHT11 室内温湿度采样（GPIO19，10秒间隔）
 ├── cc_led.ino              # CC 状态 LED 控制（红/黄/绿 PWM）
 ├── settings.ino            # EEPROM 配置持久化
 │
@@ -690,7 +754,7 @@ WiFi 连接成功后自动启动 OTA 服务，后续固件更新无需拔线烧�
 
 ### 10.2 后续版本可扩展方向
 
-- **PSRAM 支持:** 待 Arduino ESP32 Core 修复 OPI PSRAM 初始化问题后启用，可使用双缓冲减少撕裂
+- **PSRAM 深化利用:** OPI PSRAM 已于 2026-12-31 启用（摄像头帧缓冲已迁入）；后续可把 LVGL 内存池（`LV_MEM_SIZE`，当前约 41KB 内部 DRAM）迁入 PSRAM 或调大
 - **黄历/宜忌:** 接入黄历 API（每天调用一次），宜/忌各取前 2-3 项显示在农历区域
 - **Claude Code 状态感知:** CC Hooks → cc_hook.py → /api/cc-status → ESP 展示 AI 工作状态
 - **背景图支持:** bgHash 字段已预留，ESP 端检测哈希变化后从 `/api/background` 下载并写入 SPIFFS
@@ -711,7 +775,7 @@ WiFi 连接成功后自动启动 OTA 服务，后续固件更新无需拔线烧�
 | M4: DHT11 + 字体优化 | 室内温湿度传感器、自定义数字字体、移除冗余按键定义 | 完成 |
 | M5: WiFi + 多PC | WiFi 连接/重连修复、HTTP 轮询、触摸切换、每槽位独立端口、STATUS 命令 | 完成 |
 | M6: 托盘与配置 | Windows 托盘应用、配置界面、Linux systemd | 进行中 |
-| M7: 扩展功能 | PSRAM 支持、黄历宜忌、背景图、CC状态感知 | 待开始 |
+| M7: 扩展功能 | PSRAM 支持（✅ 2026-12-31 已启用）、黄历宜忌、背景图、CC状态感知 | 进行中 |
 
 ---
 

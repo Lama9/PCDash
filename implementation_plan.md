@@ -1,6 +1,10 @@
-# 实施计划：按需启停 Web 摄像头功能支持（方案 A - 零改线）
+# 实施计划：按需启停 Web 摄像头功能支持（方案 A 零改线 → 方案 B 开启 OPI PSRAM）
 
 > **变更记录**  
+> 日期：2026-12-31  
+> 修改模型：Claude Opus 5.5  
+> 变更内容：方案 B（开启 OPI PSRAM）已落地——外设引脚迁至 GPIO19/20/48，摄像头帧缓冲迁入 PSRAM，新增高清截图接口；新增第 6 节记录方案 B 的根因、改动与实测；第 1、3 节中方案 A 的描述标注为历史。  
+>
 > 日期：2026-12-22  
 > 修改模型：Google Gemini (High)  
 > 变更内容：补充 OV5640 软件层优化（Web Canvas `0°/90°/180°/270°` 旋转与转正保存、AF 自动/手动对焦支持、全套 ISP 调优、无 PSRAM 下 `CIF` 优先并自动降级 `QVGA`、修复 `framesize_t` 枚举偏差）。
@@ -9,6 +13,7 @@
 
 - **硬件平台**：ESP32-S3-N16R8 核心板 + EXB 扩展底板 + ILI9341 320×240 TFT + XPT2046 电阻触摸 + DHT11（GPIO37）+ MODE 5 串口 MP3（CX-SP5T, TX=35, RX=36）+ 三色分立 LED（GPIO38/39/40）。
 - **为什么暂不开 PSRAM**：N16R8 板载为 Octal (OPI) PSRAM，开启后硬件会锁死 GPIO35/36/37，与现有 DHT11 和 CX-SP5T 引脚冲突。因此本轮先采用**方案 A（零改线，`PSRAM=disabled`）**，同时代码自动兼容未来开启 PSRAM 的升级路径。
+- **⚠️ 现状（2026-12-31）**：已切换到**方案 B**（`PSRAM=opi`，DHT11=GPIO19、MP3 TX/RX=GPIO20/48），见第 6 节。本节及第 3 节中关于 GPIO35/36/37、`PSRAM=disabled` 的描述仅作历史记录。
 - **需求边界**：
   - 仅在 Web 网页明确点击开启时才初始化摄像头并在网页显示画面；
   - 不做 TFT 本地预览；
@@ -53,7 +58,7 @@ flowchart LR
 |---|---|---|---|
 | `LEDC_TIMER_0 / CH_0~2` | `cc_led.ino` `analogWrite` / Mode 2 `tone()` | **`LEDC_TIMER_3 / LEDC_CHANNEL_7`** | 完全隔离 |
 | `GPIO13` (`CAM_PCLK`) | 仅 `MODE 3` (`PIN_I2S_DIN_M3`) 占用 | `CAM_PIN_PCLK = 13` | `MODE 1/2/4/5` 无冲突；`MODE 3` 软件互斥 |
-| `GPIO35/36/37` | MODE 5 MP3 + DHT11 | 不占用（`PSRAM=disabled`） | 无冲突（运行期 DHT11 临时避让 8ms 关中断） |
+| `GPIO35/36/37` | MODE 5 MP3 + DHT11（方案 A）；方案 B 起为 OPI PSRAM 专用 | 不占用 | 方案 B 起外设已迁至 GPIO19/20/48 |
 | `GPIO38/39/40` | 三色分立 LED | 不占用 | 无冲突 |
 
 ## 4. 实施步骤
@@ -81,3 +86,52 @@ flowchart LR
 - [ ] `arduino-cli` 全量编译 0 错误，核对 Flash 与静态 DRAM 占用；
 - [ ] 烧录后实测 `STATUS`、网页按需启停、3 分钟自动休眠与 `MODE:3` 互斥保护；
 - [ ] 实测 OV5640 型号识别、AF 初始化/一键对焦、是否跑上 `CIF (400x296)`、Web `0°/90°/180°/270°` 旋转与转正保存、白平衡/曝光补偿画质对比。
+
+## 6. 方案 B：开启 OPI PSRAM（2026-12-31 已落地）
+
+对应提交：`a7b69b1`（引脚迁移 + PSRAM）、`22b2bbf`（摄像头高清截图）。
+
+### 6.1 根因与验证过程
+
+```mermaid
+flowchart TD
+    A[efuse 确认: Embedded PSRAM 8MB AP_3v3] --> B[仅改 FQBN PSRAM=opi, 引脚不动]
+    B --> C{结果}
+    C -->|WiFi 连接时 TG1WDT_SYS_RST 循环复位<br/>PC 落在 panic_enable_cache| D[根因: 固件在 35/36 开 MP3 串口<br/>在 37 初始化 DHT11, 破坏 PSRAM 数据线]
+    D --> E[临时工程把引脚移到 19/20/48]
+    E --> F[稳定运行, PSRAM=ON, SVGA 抓拍正常]
+    F --> G[用户改线 + 正式改代码]
+```
+
+PRD 早先记录的"Core 3.x OPI 兼容性问题（RTCWDT_RTC_RST）"应为同一原因，并非 Core 缺陷。**只拔外部接线无效**，固件本身必须不触碰 GPIO35~37。
+
+### 6.2 引脚迁移
+
+| 信号 | 方案 A | 方案 B | 说明 |
+|---|---|---|---|
+| DHT11 DATA | GPIO37 | **GPIO19**（USB D-） | 开漏总线避开 D+ 上拉；从 P8 飞线，保留 4.7K 上拉 |
+| MP3_TX / 蜂鸣器 / I2S BCLK | GPIO35 | **GPIO20**（USB D+） | 推挽输出，不受上拉影响 |
+| MP3_RX / I2S LRC | GPIO36 | **GPIO48** | 同网络有底板 D2 指示灯与核心板 WS2812 DI，推挽信号无碍；模块回包时 D2 微亮 |
+| 三色灯 / 摄像头 / TFT / 触摸 | 不变 | 不变 | — |
+
+### 6.3 代码改动
+
+- `config.h`：新引脚；`PIN_STR()` 宏；`static_assert` 禁止任何外设引脚落在 35~37。
+- `PCDash.ino`：`setup()` 开头置 `USB_SERIAL_JTAG_PAD_PULL_OVERRIDE`，清 `DP_PULLUP / DM_PULLUP / USB_PAD_ENABLE`，释放 GPIO19/20（原生 USB 口运行期不可用，CH340 口不受影响）。
+- `audio_driver.ino` / `wifi_client.ino` / `data_model.h` / `dht_sensor.ino`：写死的引脚提示改为宏或同步注释。
+- `camera_server.cpp`：
+  - PSRAM 下 `jpeg_buffer_size=1MB`，`fb_count=2`；
+  - 档位表扩展到 QSXGA，截图上限按 `esp_camera_sensor_get_info()->max_size` 收窄；
+  - 预览上限 HD；新增 `/api/camera/snapshot?fs=N`；
+  - `/status` 下发 `preview_max` 与 `fs_opts`，网页下拉框动态生成；
+  - 网页拆分预览和截图两个分辨率，「保存当前帧」改为「高清截图」。
+- 编译 FQBN：`PSRAM=disabled` → `PSRAM=opi`（`FlashMode=dio` 不变）。
+
+### 6.4 实测结果
+
+- [x] 启动稳定，`PSRAM=ON`；内部堆 free≈151KB（摄像头开启时≈122KB）
+- [x] DHT11（GPIO19）读数正常
+- [x] MP3（TX=20/RX=48）回包正常（首次接反 TX/RX 导致不回包，对调后恢复）
+- [x] 预览 VGA/HD，截图 XGA/UXGA/FHD/QXGA/QSXGA 全部成功，QSXGA 约 335KB / 2~2.7s
+- [x] 网页实测：截图下载、分辨率下拉框正常
+- [ ] 遗留：画面偏绿，调白平衡模式无改善，暂不处理
