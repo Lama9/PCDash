@@ -37,9 +37,25 @@ int8_t lv_port_indev_consume_swipe(void) {
 
 /* =================== 触摸输入 =================== */
 
+/* 快速预判：TFT_Touch::Pressed() 为消抖内含两次 delay(1)，空闲时每 30ms 也要阻塞约 2.5ms。
+ * 先各读一次原始坐标（约几十微秒），落在 0/4095 边界即视为未按下——与 Pressed() 末尾的
+ * 有效范围判断一致，只是提前到延时之前；疑似按下时再走完整消抖流程。 */
+static bool touch_maybe_pressed(void)
+{
+    const uint16_t rx = touch.ReadRawX();
+    const uint16_t ry = touch.ReadRawY();
+    return (rx > 0 && rx < 4095) && (ry > 0 && ry < 4095);
+}
+
+/* 触摸读取累计耗时（PERF 命令读取后清零） */
+uint32_t g_indev_read_us  = 0;
+uint32_t g_indev_read_cnt = 0;
+
 static void touchpad_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 {
-    if (touch.Pressed()) {
+    const uint32_t t0 = micros();
+    struct ReadTimer { uint32_t t0; ~ReadTimer() { g_indev_read_us += micros() - t0; g_indev_read_cnt++; } } _rt{t0};
+    if (touch_maybe_pressed() && touch.Pressed()) {
         // 翻转 X/Y：触摸屏物理方向与显示旋转方向相差 180°
         int16_t x = (SCREEN_W  - 1) - touch.X();
         int16_t y = (SCREEN_H - 1) - touch.Y();

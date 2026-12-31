@@ -563,6 +563,11 @@ void wifi_handleCommand(const String &cmd) {
     bool ok = cc_screen_focus_row(n - 1);
     Serial.printf("[CMD] CC:FOCUS:%d %s\n", n, ok ? "OK" : "失败（不在 CC 页或该行为空）");
   }
+  // PERF — 输出并清零 LVGL 渲染/推屏性能统计（两次 PERF 之间为统计窗口）
+  else if (cmd.equalsIgnoreCase("PERF")) {
+    extern void diag_perf_report(void);
+    diag_perf_report();
+  }
   // HELP / ? — 打印配置命令说明
   else if (cmd.equalsIgnoreCase("HELP") || cmd.equals("?")) {
     Serial.println("\n====== PCDash 串口配置命令帮助 ======");
@@ -584,6 +589,7 @@ void wifi_handleCommand(const String &cmd) {
     Serial.println("  TEST:MP3                 - 专用 CX-SP5T 硬件串口双向通信诊断");
     Serial.println("  CAM:ON/OFF/STATUS        - 按需开启/关闭摄像头或查看 Web 摄像头状态");
     Serial.println("  SHOT                     - 截屏并经串口发送 (Tools\\screenshot\\pcdash_shot.py 接收；WiFi 下也可访问 /screenshot.bmp)");
+    Serial.println("  PERF                     - 输出 LVGL 渲染/推屏性能统计（两次 PERF 之间为统计窗口）");
     Serial.println("  SCREEN:CC / SCREEN:MAIN  - 远程切换到 CC 详情页 / 主屏");
     Serial.println("  CC:FOCUS:n               - CC 页焦点切到列表第 n 行（0=恢复自动）");
     Serial.println("  HELP                     - 打印此配置命令帮助说明");

@@ -71,6 +71,8 @@ extern void serial_receive(void);
 extern void diag_setup(void);
 extern void diag_heap_tick(void);
 extern void diag_wdt_reset(void);
+extern void diag_perf_add_lvgl(uint32_t us);
+extern void diag_perf_loop_end(void);
 
 // ════════════════════════════════════════════════════════════
 void setup() {
@@ -186,8 +188,10 @@ void loop() {
     // ── HTTP 截图请求（在 LVGL 线程内整屏重绘采集）──────────
     screenshot_service();
 
-    // ── LVGL 事件处理 + 增量渲染 ────────────────────────────
+    // ── LVGL 事件处理 + 增量渲染（耗时计入 PERF 统计）──────
+    const uint32_t lv_t0 = micros();
     lv_timer_handler();
+    diag_perf_add_lvgl(micros() - lv_t0);
 
     // ── 原始触摸滑动切换设备 ─────────────────────────────────
     int8_t swipe = lv_port_indev_consume_swipe();
@@ -200,4 +204,5 @@ void loop() {
     // ── 安全守护 ─────────────────────────────────────────────
     diag_heap_tick();
     diag_wdt_reset();
+    diag_perf_loop_end();
 }

@@ -1,8 +1,10 @@
 /**
- * screenshot.h — 屏幕截图（无 PSRAM 方案：拦截 LVGL flush 分条流式输出）
+ * screenshot.h — 屏幕截图
  *
- * 原理：强制整屏重绘一次（lv_obj_invalidate + lv_refr_now），在 flush 回调里把
- *       每条 10 行的 RGB565 像素同时转发给截图输出端，不需要 150KB 整帧缓冲。
+ * 原理（有 PSRAM，默认）：flush 回调把每个脏区同步拷进 PSRAM 影子帧缓冲（150KB），
+ *       截图直接读取，无需强制重绘；HTTP 在自身线程持锁拷贝快照后发送。
+ * 原理（无 PSRAM 回退）：强制整屏重绘一次（lv_obj_invalidate + lv_refr_now），在 flush
+ *       回调里把每条 RGB565 像素转发给截图输出端，不需要整帧缓冲。
  *
  * 输出通道：
  *   HTTP   GET http://<ESP_IP>/screenshot.bmp   16 位 RGB565 BMP（自顶向下）
@@ -12,7 +14,8 @@
  *            <<<SHOT_END>>>
  *   PC 工具：Tools\screenshot\pcdash_shot.py
  *
- * 线程模型：渲染只在 loop()（LVGL 线程）中进行；HTTP 处理线程只投递请求并经 StreamBuffer 取数据。
+ * 线程模型：渲染只在 loop()（LVGL 线程）中进行；回退模式下 HTTP 处理线程只投递请求并经
+ *           StreamBuffer 取数据，影子缓冲模式下 HTTP 线程直接发送快照。
  */
 #ifndef SCREENSHOT_H
 #define SCREENSHOT_H

@@ -18,9 +18,17 @@
 /* ==================
  * 内存设置
  * ================== */
+#ifdef BOARD_HAS_PSRAM
+/* 有 PSRAM（FQBN PSRAM=opi 时 Arduino 定义 BOARD_HAS_PSRAM）：LVGL 内存池放 PSRAM 并扩到 128KB，
+ * 腾出约 44KB 内部 DRAM 给显示 DMA 双缓冲（2×25KB）；对象/样式访问走 PSRAM cache，开销可忽略 */
+#define LV_MEM_SIZE (128 * 1024U)
+#define LV_MEM_POOL_INCLUDE <esp_heap_caps.h>
+#define LV_MEM_POOL_ALLOC(size) heap_caps_malloc((size), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+#else
 /* 无 PSRAM：主屏实测 ~19KB，CC 详情页叠加约 10KB（两屏同时存在），36KB 时仅剩 ~5KB 余量。
  * 调至 44KB 留出 ~13KB 余量；摄像头启动门槛（空闲堆 ≥50KB、最大块 ≥24KB）在联网状态下仍满足 */
 #define LV_MEM_SIZE (44 * 1024U)
+#endif
 
 /* 使用 LVGL 内置内存分配器 */
 #define LV_USE_STDLIB_MALLOC  LV_STDLIB_BUILTIN

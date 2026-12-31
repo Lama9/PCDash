@@ -77,6 +77,59 @@ void diag_heap_tick() {
     Serial.println();
 }
 
+// ── 性能统计（PERF 命令）：统计两次 PERF 之间的 LVGL 处理与推屏开销 ──
+static uint32_t _perf_win_start = 0;    // 统计窗口起点（ms）
+static uint32_t _perf_lv_us     = 0;    // lv_timer_handler 累计耗时
+static uint32_t _perf_lv_max_us = 0;    // lv_timer_handler 单次最大耗时
+static uint32_t _perf_loops     = 0;    // loop 次数
+static uint32_t _perf_loop_max  = 0;    // 单次 loop 最大耗时（us）
+static uint32_t _perf_loop_t0   = 0;
+
+void diag_perf_add_lvgl(uint32_t us) {
+    _perf_lv_us += us;
+    if (us > _perf_lv_max_us) _perf_lv_max_us = us;
+}
+
+void diag_perf_loop_end() {
+    const uint32_t now = micros();
+    if (_perf_loop_t0 != 0) {
+        const uint32_t dt = now - _perf_loop_t0;
+        if (dt > _perf_loop_max) _perf_loop_max = dt;
+    }
+    _perf_loop_t0 = now;
+    _perf_loops++;
+}
+
+// 输出并清零统计（每秒折算值便于对比不同窗口长度）
+void diag_perf_report() {
+    const uint32_t now = millis();
+    const uint32_t win = (_perf_win_start == 0) ? 0 : now - _perf_win_start;
+    lv_port_disp_stats_t ds;
+    lv_port_disp_take_stats(&ds);
+    if (win < 500) {
+        Serial.println("[PERF] 统计窗口已开始，请隔几秒后再次发送 PERF");
+    } else {
+        const float sec = win / 1000.0f;
+        Serial.printf("[PERF] 窗口 %.1fs | 显示模式: %s\n", sec, lv_port_disp_mode_name());
+        Serial.printf("[PERF] LVGL 处理: %.1f ms/s (单次最大 %.1f ms) | loop: %.0f 次/s (单次最大 %.1f ms)\n",
+                      _perf_lv_us / 1000.0f / sec, _perf_lv_max_us / 1000.0f,
+                      _perf_loops / sec, _perf_loop_max / 1000.0f);
+        Serial.printf("[PERF] 推屏: %.1f 次/s, %.1f KB/s, flush 耗时 %.1f ms/s\n",
+                      ds.flush_cnt / sec, ds.flush_px * 2 / 1024.0f / sec, ds.flush_us / 1000.0f / sec);
+        extern uint32_t g_indev_read_us, g_indev_read_cnt;
+        Serial.printf("[PERF] 刷新: %.1f 次/s, %.1f ms/s (单次最大 %.1f ms) | 触摸读取: %.1f 次/s, %.1f ms/s\n",
+                      ds.refr_cnt / sec, ds.refr_us / 1000.0f / sec, ds.refr_max_us / 1000.0f,
+                      g_indev_read_cnt / sec, g_indev_read_us / 1000.0f / sec);
+    }
+    {
+        extern uint32_t g_indev_read_us, g_indev_read_cnt;
+        g_indev_read_us = g_indev_read_cnt = 0;
+    }
+    _perf_win_start = now;
+    _perf_lv_us = _perf_lv_max_us = 0;
+    _perf_loops = _perf_loop_max = 0;
+}
+
 // ── 喂狗 ──
 void diag_wdt_reset() {
     esp_task_wdt_reset();

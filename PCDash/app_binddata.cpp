@@ -37,6 +37,29 @@ static inline int clamp100(int v) {
     return v < 0 ? 0 : (v > 100 ? 100 : v);
 }
 
+// ── 辅助：仅在值变化时更新控件 ──────────────────────────────
+// LVGL 9 的 lv_label_set_text 不比较新旧文本，每次调用都会标记重绘；
+// lv_bar_set_value(LV_ANIM_ON) 每次调用都会重启动画。绑定每 200ms 执行一次而数据约 1s 才变，
+// 无条件设置会导致主屏持续大面积重绘（实测推屏 766KB/s），故统一先比较再设置。
+static void set_text_if_changed(lv_obj_t* lbl, const char* txt) {
+    if (txt == NULL) txt = "";
+    const char* cur = lv_label_get_text(lbl);
+    if (cur != NULL && strcmp(cur, txt) == 0) return;
+    lv_label_set_text(lbl, txt);
+}
+
+static void set_bar_if_changed(lv_obj_t* bar, int32_t v, lv_anim_enable_t anim) {
+    // 动画进行中 lv_bar_get_value 返回动画目标值，相同目标不重复启动动画
+    if (lv_bar_get_value(bar) == v) return;
+    lv_bar_set_value(bar, v, anim);
+}
+
+static void set_bg_color_if_changed(lv_obj_t* obj, lv_color_t clr, lv_style_selector_t sel) {
+    const lv_part_t part = (lv_part_t)(sel & 0xFF0000);
+    if (lv_color_eq(lv_obj_get_style_bg_color(obj, part), clr)) return;
+    lv_obj_set_style_bg_color(obj, clr, sel);
+}
+
 // ── 辅助：网速字符串（带方向前缀）──────────────────────────
 static void fmt_speed(char prefix, long bps, char* buf, size_t len) {
     if (bps < 0) bps = 0;
@@ -54,13 +77,13 @@ static void set_bar_color(lv_obj_t* bar, int val, int warn, int crit) {
     if      (val > crit) clr = lv_color_hex(PAL_LVL_CRIT);  // 红：超限
     else if (val > warn) clr = lv_color_hex(PAL_LVL_WARN);  // 黄：警告
     else                 clr = lv_color_hex(PAL_LVL_OK);    // 绿：正常
-    lv_obj_set_style_bg_color(bar, clr, LV_PART_INDICATOR | LV_STATE_DEFAULT);
+    set_bg_color_if_changed(bar, clr, LV_PART_INDICATOR | LV_STATE_DEFAULT);
 }
 
 // ── 辅助：点指示器颜色 ──────────────────────────────────────
 static void set_dot_color(lv_obj_t* dot, bool active) {
     lv_color_t clr = active ? lv_color_white() : lv_color_hex(PAL_DIVIDER);
-    lv_obj_set_style_bg_color(dot, clr, LV_PART_MAIN | LV_STATE_DEFAULT);
+    set_bg_color_if_changed(dot, clr, LV_PART_MAIN | LV_STATE_DEFAULT);
 }
 
 // ════════════════════════════════════════════════════════════
@@ -71,74 +94,74 @@ static void bind_statusbar(const MonitorData* d) {
     char buf[28];
 
     fmt_speed('^', d->net.up, buf, sizeof(buf));
-    lv_label_set_text(ui_lblnetup, buf);
+    set_text_if_changed(ui_lblnetup, buf);
 
     fmt_speed('v', d->net.dn, buf, sizeof(buf));
-    lv_label_set_text(ui_lblnetdn, buf);
+    set_text_if_changed(ui_lblnetdn, buf);
 
-    lv_label_set_text(ui_lbldevicename, d->id[0] ? d->id : "---");
+    set_text_if_changed(ui_lbldevicename, d->id[0] ? d->id : "---");
 
     const char* conn;
     if (!d->connected)       conn = "---";
     else if (d->source == 1) conn = "WiFi";
     else if (d->source == 2) conn = "Serial";
     else                     conn = "---";
-    lv_label_set_text(ui_lblconntype, conn);
+    set_text_if_changed(ui_lblconntype, conn);
 }
 
 static void bind_cpu(const MonitorData* d) {
     char buf[16];
 
     // 标题：CPU 型号
-    lv_label_set_text(ui_lblcputitle, d->cpuName[0] ? d->cpuName : "CPU");
+    set_text_if_changed(ui_lblcputitle, d->cpuName[0] ? d->cpuName : "CPU");
 
     // USG
-    lv_bar_set_value(ui_barcpuusg, clamp100((int)d->cpu), LV_ANIM_ON);
+    set_bar_if_changed(ui_barcpuusg, clamp100((int)d->cpu), LV_ANIM_ON);
     set_bar_color(ui_barcpuusg, (int)d->cpu, 60, 90);
     snprintf(buf, sizeof(buf), "%d%%", (int)d->cpu);
-    lv_label_set_text(ui_lblcpuusgval, buf);
+    set_text_if_changed(ui_lblcpuusgval, buf);
 
     // TMP (°C 直接映射 0-100，颜色按实际温度判断)
     if (d->cpuTemp < 0) {
-        lv_bar_set_value(ui_barcputmp, 0, LV_ANIM_OFF);
-        lv_label_set_text(ui_lblcputmpval, "--");
+        set_bar_if_changed(ui_barcputmp, 0, LV_ANIM_OFF);
+        set_text_if_changed(ui_lblcputmpval, "--");
     } else {
-        lv_bar_set_value(ui_barcputmp, clamp100(d->cpuTemp), LV_ANIM_ON);
+        set_bar_if_changed(ui_barcputmp, clamp100(d->cpuTemp), LV_ANIM_ON);
         set_bar_color(ui_barcputmp, d->cpuTemp, 70, 90);
         snprintf(buf, sizeof(buf), "%d\xc2\xb0""C", d->cpuTemp);
-        lv_label_set_text(ui_lblcputmpval, buf);
+        set_text_if_changed(ui_lblcputmpval, buf);
     }
 
     // PWR (W → %)
     if (d->cpuPower <= 0) {
-        lv_bar_set_value(ui_barcpupwr, 0, LV_ANIM_OFF);
-        lv_label_set_text(ui_lblcpupwrval, "--");
+        set_bar_if_changed(ui_barcpupwr, 0, LV_ANIM_OFF);
+        set_text_if_changed(ui_lblcpupwrval, "--");
     } else {
         int pct = clamp100(d->cpuPower * 100 / MAX_CPU_PWR);
-        lv_bar_set_value(ui_barcpupwr, pct, LV_ANIM_ON);
+        set_bar_if_changed(ui_barcpupwr, pct, LV_ANIM_ON);
         set_bar_color(ui_barcpupwr, pct, 60, 90);
         snprintf(buf, sizeof(buf), "%dW", d->cpuPower);
-        lv_label_set_text(ui_lblcpupwrval, buf);
+        set_text_if_changed(ui_lblcpupwrval, buf);
     }
 
     // MEM
-    lv_bar_set_value(ui_barcpumem, clamp100((int)d->mem.pct), LV_ANIM_ON);
+    set_bar_if_changed(ui_barcpumem, clamp100((int)d->mem.pct), LV_ANIM_ON);
     set_bar_color(ui_barcpumem, (int)d->mem.pct, 60, 90);
     snprintf(buf, sizeof(buf), "%.1fG", d->mem.used);
-    lv_label_set_text(ui_lblcpumemval, buf);
+    set_text_if_changed(ui_lblcpumemval, buf);
 }
 
 static void bind_gpu(const MonitorData* d) {
     if (!d->gpuValid) {
-        lv_label_set_text(ui_lblgputitle, "GPU");
-        lv_bar_set_value(ui_bargpuusg, 0, LV_ANIM_OFF);
-        lv_bar_set_value(ui_bargputmp, 0, LV_ANIM_OFF);
-        lv_bar_set_value(ui_bargpupwr, 0, LV_ANIM_OFF);
-        lv_bar_set_value(ui_bargpumem, 0, LV_ANIM_OFF);
-        lv_label_set_text(ui_lblgpuusgval, "--");
-        lv_label_set_text(ui_lblgputmpval, "--");
-        lv_label_set_text(ui_lblgpupwrval, "--");
-        lv_label_set_text(ui_lblgpumemval, "--");
+        set_text_if_changed(ui_lblgputitle, "GPU");
+        set_bar_if_changed(ui_bargpuusg, 0, LV_ANIM_OFF);
+        set_bar_if_changed(ui_bargputmp, 0, LV_ANIM_OFF);
+        set_bar_if_changed(ui_bargpupwr, 0, LV_ANIM_OFF);
+        set_bar_if_changed(ui_bargpumem, 0, LV_ANIM_OFF);
+        set_text_if_changed(ui_lblgpuusgval, "--");
+        set_text_if_changed(ui_lblgputmpval, "--");
+        set_text_if_changed(ui_lblgpupwrval, "--");
+        set_text_if_changed(ui_lblgpumemval, "--");
         return;
     }
 
@@ -146,49 +169,49 @@ static void bind_gpu(const MonitorData* d) {
     const GpuData* g = &d->gpu;
 
     // 标题：GPU 型号
-    lv_label_set_text(ui_lblgputitle, g->name[0] ? g->name : "GPU");
+    set_text_if_changed(ui_lblgputitle, g->name[0] ? g->name : "GPU");
 
     // USG
-    lv_bar_set_value(ui_bargpuusg, clamp100(g->usage), LV_ANIM_ON);
+    set_bar_if_changed(ui_bargpuusg, clamp100(g->usage), LV_ANIM_ON);
     set_bar_color(ui_bargpuusg, g->usage, 60, 90);
     snprintf(buf, sizeof(buf), "%d%%", g->usage);
-    lv_label_set_text(ui_lblgpuusgval, buf);
+    set_text_if_changed(ui_lblgpuusgval, buf);
 
     // TMP（颜色按实际温度判断，GPU 阈值略低于 CPU）
-    lv_bar_set_value(ui_bargputmp, clamp100(g->temp), LV_ANIM_ON);
+    set_bar_if_changed(ui_bargputmp, clamp100(g->temp), LV_ANIM_ON);
     set_bar_color(ui_bargputmp, g->temp, 70, 85);
     snprintf(buf, sizeof(buf), "%d\xc2\xb0""C", g->temp);
-    lv_label_set_text(ui_lblgputmpval, buf);
+    set_text_if_changed(ui_lblgputmpval, buf);
 
     // PWR
     if (g->gpuPower <= 0) {
-        lv_bar_set_value(ui_bargpupwr, 0, LV_ANIM_OFF);
-        lv_label_set_text(ui_lblgpupwrval, "--");
+        set_bar_if_changed(ui_bargpupwr, 0, LV_ANIM_OFF);
+        set_text_if_changed(ui_lblgpupwrval, "--");
     } else {
         int pct = clamp100(g->gpuPower * 100 / MAX_GPU_PWR);
-        lv_bar_set_value(ui_bargpupwr, pct, LV_ANIM_ON);
+        set_bar_if_changed(ui_bargpupwr, pct, LV_ANIM_ON);
         set_bar_color(ui_bargpupwr, pct, 60, 90);
         snprintf(buf, sizeof(buf), "%dW", g->gpuPower);
-        lv_label_set_text(ui_lblgpupwrval, buf);
+        set_text_if_changed(ui_lblgpupwrval, buf);
     }
 
     // MEM
-    lv_bar_set_value(ui_bargpumem, clamp100(g->mem_pct), LV_ANIM_ON);
+    set_bar_if_changed(ui_bargpumem, clamp100(g->mem_pct), LV_ANIM_ON);
     set_bar_color(ui_bargpumem, g->mem_pct, 60, 90);
     snprintf(buf, sizeof(buf), "%d%%", g->mem_pct);
-    lv_label_set_text(ui_lblgpumemval, buf);
+    set_text_if_changed(ui_lblgpumemval, buf);
 }
 
 static void bind_lower(const MonitorData* d) {
     // 日期（优先使用 MonitorData，NTP 作为回退）
     if (d->dateStr[0]) {
-        lv_label_set_text(ui_lbldate, d->dateStr);
+        set_text_if_changed(ui_lbldate, d->dateStr);
     } else if (timeStatus() != timeNotSet) {
         char dbuf[12];
         snprintf(dbuf, sizeof(dbuf), "%04d-%02d-%02d", year(), month(), day());
-        lv_label_set_text(ui_lbldate, dbuf);
+        set_text_if_changed(ui_lbldate, dbuf);
     } else {
-        lv_label_set_text(ui_lbldate, "--/--");
+        set_text_if_changed(ui_lbldate, "--/--");
     }
 
     // 星期（之前一直停留在 SquareLine 占位值）：NTP 优先，否则从 "YYYY-MM-DD" 推算
@@ -206,50 +229,50 @@ static void bind_lower(const MonitorData* d) {
         }
     }
     const char* wtxt = (wd >= 0 && wd < 7) ? WEEK[wd] : "--";
-    if (strcmp(lv_label_get_text(ui_lblweek), wtxt) != 0) lv_label_set_text(ui_lblweek, wtxt);
+    set_text_if_changed(ui_lblweek, wtxt);
 
     // 天气（城市 / 描述 / 温度 / 湿度 / 风力风向）
     if (d->wthValid) {
         char tbuf[8];
-        lv_label_set_text(ui_lblcity,    d->wth.city[0] ? d->wth.city : "");
-        lv_label_set_text(ui_lblweather, d->wth.desc[0] ? d->wth.desc : "");
+        set_text_if_changed(ui_lblcity,    d->wth.city[0] ? d->wth.city : "");
+        set_text_if_changed(ui_lblweather, d->wth.desc[0] ? d->wth.desc : "");
         snprintf(tbuf, sizeof(tbuf), "%d\xc2\xb0""C", d->wth.temp);
-        lv_label_set_text(ui_lblwthtemp, tbuf);
+        set_text_if_changed(ui_lblwthtemp, tbuf);
         snprintf(tbuf, sizeof(tbuf), "%d%%", d->wth.humidity);
-        lv_label_set_text(ui_lblwthhumidity, tbuf);
-        lv_label_set_text(ui_lblwind, d->wth.wind[0] ? d->wth.wind : "--");
+        set_text_if_changed(ui_lblwthhumidity, tbuf);
+        set_text_if_changed(ui_lblwind, d->wth.wind[0] ? d->wth.wind : "--");
     } else {
-        lv_label_set_text(ui_lblcity,        "--");
-        lv_label_set_text(ui_lblweather,     "---");
-        lv_label_set_text(ui_lblwthtemp,     "--");
-        lv_label_set_text(ui_lblwthhumidity, "--");
-        lv_label_set_text(ui_lblwind,        "--");
+        set_text_if_changed(ui_lblcity,        "--");
+        set_text_if_changed(ui_lblweather,     "---");
+        set_text_if_changed(ui_lblwthtemp,     "--");
+        set_text_if_changed(ui_lblwthhumidity, "--");
+        set_text_if_changed(ui_lblwind,        "--");
     }
 
     // 室内温湿度（DHT11 本地传感器）
     if (app.roomValid) {
         char rbuf[8];
         snprintf(rbuf, sizeof(rbuf), "%d\xc2\xb0""C", app.roomTemp);
-        lv_label_set_text(ui_lblroomtemp, rbuf);
+        set_text_if_changed(ui_lblroomtemp, rbuf);
         snprintf(rbuf, sizeof(rbuf), "%d%%", app.roomHumidity);
-        lv_label_set_text(ui_lblroomhumidity, rbuf);
+        set_text_if_changed(ui_lblroomhumidity, rbuf);
     } else {
-        lv_label_set_text(ui_lblroomtemp,     "--");
-        lv_label_set_text(ui_lblroomhumidity, "--");
+        set_text_if_changed(ui_lblroomtemp,     "--");
+        set_text_if_changed(ui_lblroomhumidity, "--");
     }
 
     // 农历
     if (d->lunValid) {
         char lbuf[32];
         snprintf(lbuf, sizeof(lbuf), "%s%s", d->lun.mo, d->lun.dy);
-        lv_label_set_text(ui_lbllunarmonthday, lbuf);
-        lv_label_set_text(ui_lbllunarterm,
+        set_text_if_changed(ui_lbllunarmonthday, lbuf);
+        set_text_if_changed(ui_lbllunarterm,
             d->lun.jq[0] ? d->lun.jq : " ");
-        lv_label_set_text(ui_lbllunartext, d->lun.gz_y);
+        set_text_if_changed(ui_lbllunartext, d->lun.gz_y);
     } else {
-        lv_label_set_text(ui_lbllunarmonthday, "--");
-        lv_label_set_text(ui_lbllunarterm, " ");
-        lv_label_set_text(ui_lbllunartext, " ");
+        set_text_if_changed(ui_lbllunarmonthday, "--");
+        set_text_if_changed(ui_lbllunarterm, " ");
+        set_text_if_changed(ui_lbllunartext, " ");
     }
 }
 
@@ -277,7 +300,7 @@ static void bind_cc_status(void) {
     } else {
         snprintf(buf, sizeof(buf), "[CC-%d] 5H --", ccStatus.count);
     }
-    if (strcmp(lv_label_get_text(ui_lblCCStatus), buf) != 0) lv_label_set_text(ui_lblCCStatus, buf);
+    set_text_if_changed(ui_lblCCStatus, buf);
 }
 
 static void bind_dots(void) {
@@ -299,58 +322,58 @@ static void bind_dots(void) {
 
 void app_binddata_init(void) {
     // 写入不随数据变化的静态标签文字
-    lv_label_set_text(ui_lblCCStatus,  "[CC-0] 5H --");
+    set_text_if_changed(ui_lblCCStatus,  "[CC-0] 5H --");
     lv_obj_set_style_bg_color(ui_ButCCStatus, lv_color_hex(PAL_OFF_BTN),
                               LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_color(ui_lblCCStatus, lv_color_hex(PAL_TEXT),
                                 LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_label_set_text(ui_lblcputitle,     "---");   // 会在首次数据更新时替换为型号
-    lv_label_set_text(ui_lblgputitle,     "---");
-    lv_label_set_text(ui_lblcity,         "--");
-    lv_label_set_text(ui_lblweather,      "---");
-    lv_label_set_text(ui_lblwthtemp,      "--");
-    lv_label_set_text(ui_lblwthhumidity,  "--");
-    lv_label_set_text(ui_lblwind,         "--");
-    lv_label_set_text(ui_lblroomtemp,     "--");
-    lv_label_set_text(ui_lblroomhumidity, "--");
+    set_text_if_changed(ui_lblcputitle,     "---");   // 会在首次数据更新时替换为型号
+    set_text_if_changed(ui_lblgputitle,     "---");
+    set_text_if_changed(ui_lblcity,         "--");
+    set_text_if_changed(ui_lblweather,      "---");
+    set_text_if_changed(ui_lblwthtemp,      "--");
+    set_text_if_changed(ui_lblwthhumidity,  "--");
+    set_text_if_changed(ui_lblwind,         "--");
+    set_text_if_changed(ui_lblroomtemp,     "--");
+    set_text_if_changed(ui_lblroomhumidity, "--");
     // 覆盖 SquareLine 示例占位值，避免开机到首包数据之间被误认为真实数据
     // （放在这里而不是改 SquareLine，重新导出也不会丢）
-    lv_label_set_text(ui_lblnetup,        "^--");
-    lv_label_set_text(ui_lblnetdn,        "v--");
-    lv_label_set_text(ui_lbldevicename,   "---");
-    lv_label_set_text(ui_lblconntype,     "---");
-    lv_label_set_text(ui_lblcpuusgval,    "--");
-    lv_label_set_text(ui_lblcputmpval,    "--");
-    lv_label_set_text(ui_lblcpupwrval,    "--");
-    lv_label_set_text(ui_lblcpumemval,    "--");
-    lv_label_set_text(ui_lblgpuusgval,    "--");
-    lv_label_set_text(ui_lblgputmpval,    "--");
-    lv_label_set_text(ui_lblgpupwrval,    "--");
-    lv_label_set_text(ui_lblgpumemval,    "--");
-    lv_label_set_text(ui_lbldate,         "--/--");
-    lv_label_set_text(ui_lblweek,         "--");
-    lv_label_set_text(ui_lbltime,         "--:--");
-    lv_label_set_text(ui_lbllunartext,    " ");
-    lv_label_set_text(ui_lbllunarmonthday,"--");
-    lv_label_set_text(ui_lbllunarterm,    " ");
-    lv_label_set_text(ui_lblcpuusgtag, "USG");
-    lv_label_set_text(ui_lblcputmptag, "TMP");
-    lv_label_set_text(ui_lblcpupwrtag, "PWR");
-    lv_label_set_text(ui_lblcpumemtag, "MEM");
-    lv_label_set_text(ui_lblgpuusgtag, "USG");
-    lv_label_set_text(ui_lblgputmptag, "TMP");
-    lv_label_set_text(ui_lblgpupwrtag, "PWR");
-    lv_label_set_text(ui_lblgpumemtag, "MEM");
+    set_text_if_changed(ui_lblnetup,        "^--");
+    set_text_if_changed(ui_lblnetdn,        "v--");
+    set_text_if_changed(ui_lbldevicename,   "---");
+    set_text_if_changed(ui_lblconntype,     "---");
+    set_text_if_changed(ui_lblcpuusgval,    "--");
+    set_text_if_changed(ui_lblcputmpval,    "--");
+    set_text_if_changed(ui_lblcpupwrval,    "--");
+    set_text_if_changed(ui_lblcpumemval,    "--");
+    set_text_if_changed(ui_lblgpuusgval,    "--");
+    set_text_if_changed(ui_lblgputmpval,    "--");
+    set_text_if_changed(ui_lblgpupwrval,    "--");
+    set_text_if_changed(ui_lblgpumemval,    "--");
+    set_text_if_changed(ui_lbldate,         "--/--");
+    set_text_if_changed(ui_lblweek,         "--");
+    set_text_if_changed(ui_lbltime,         "--:--");
+    set_text_if_changed(ui_lbllunartext,    " ");
+    set_text_if_changed(ui_lbllunarmonthday,"--");
+    set_text_if_changed(ui_lbllunarterm,    " ");
+    set_text_if_changed(ui_lblcpuusgtag, "USG");
+    set_text_if_changed(ui_lblcputmptag, "TMP");
+    set_text_if_changed(ui_lblcpupwrtag, "PWR");
+    set_text_if_changed(ui_lblcpumemtag, "MEM");
+    set_text_if_changed(ui_lblgpuusgtag, "USG");
+    set_text_if_changed(ui_lblgputmptag, "TMP");
+    set_text_if_changed(ui_lblgpupwrtag, "PWR");
+    set_text_if_changed(ui_lblgpumemtag, "MEM");
 
     // 进度条初始值
-    lv_bar_set_value(ui_barcpuusg, 0, LV_ANIM_OFF);
-    lv_bar_set_value(ui_barcputmp, 0, LV_ANIM_OFF);
-    lv_bar_set_value(ui_barcpupwr, 0, LV_ANIM_OFF);
-    lv_bar_set_value(ui_barcpumem, 0, LV_ANIM_OFF);
-    lv_bar_set_value(ui_bargpuusg, 0, LV_ANIM_OFF);
-    lv_bar_set_value(ui_bargputmp, 0, LV_ANIM_OFF);
-    lv_bar_set_value(ui_bargpupwr, 0, LV_ANIM_OFF);
-    lv_bar_set_value(ui_bargpumem, 0, LV_ANIM_OFF);
+    set_bar_if_changed(ui_barcpuusg, 0, LV_ANIM_OFF);
+    set_bar_if_changed(ui_barcputmp, 0, LV_ANIM_OFF);
+    set_bar_if_changed(ui_barcpupwr, 0, LV_ANIM_OFF);
+    set_bar_if_changed(ui_barcpumem, 0, LV_ANIM_OFF);
+    set_bar_if_changed(ui_bargpuusg, 0, LV_ANIM_OFF);
+    set_bar_if_changed(ui_bargputmp, 0, LV_ANIM_OFF);
+    set_bar_if_changed(ui_bargpupwr, 0, LV_ANIM_OFF);
+    set_bar_if_changed(ui_bargpumem, 0, LV_ANIM_OFF);
 }
 
 void app_binddata_tick_clock(void);   // 前置声明
@@ -380,7 +403,7 @@ void app_binddata_tick_clock(void) {
     if (timeStatus() != timeNotSet) {
         char tbuf[8];
         snprintf(tbuf, sizeof(tbuf), "%02d:%02d", hour(), minute());
-        lv_label_set_text(ui_lbltime, tbuf);
+        set_text_if_changed(ui_lbltime, tbuf);
         return;
     }
     // NTP 未同步 → 降级为串口推送的 PC 时间（格式 "HH:MM:SS"，只取前5位）
@@ -388,8 +411,8 @@ void app_binddata_tick_clock(void) {
     if (d && d->timeStr[0]) {
         char tbuf[8];
         snprintf(tbuf, sizeof(tbuf), "%.5s", d->timeStr);
-        lv_label_set_text(ui_lbltime, tbuf);
+        set_text_if_changed(ui_lbltime, tbuf);
     } else {
-        lv_label_set_text(ui_lbltime, "--:--");
+        set_text_if_changed(ui_lbltime, "--:--");
     }
 }

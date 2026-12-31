@@ -8,6 +8,8 @@
 #include <freertos/stream_buffer.h>
 #include <freertos/semphr.h>
 #include <rom/crc.h>
+#include <esp_heap_caps.h>
+#include <string.h>
 
 #define SHOT_PIXELS     ((size_t)SCREEN_W * SCREEN_H)
 #define SHOT_SB_SIZE    8192        // HTTP 通道 StreamBuffer 大小
@@ -24,7 +26,34 @@ static volatile shot_sink_t s_sink = nullptr;
 static int  s_next_row = 0;
 static bool s_err      = false;
 
+// ── 影子帧缓冲（PSRAM，150KB）：每次 flush 同步拷贝脏区，截图直接读取，无需强制重绘 ──
+// 写入只发生在 LVGL 线程（flush 回调）；HTTP 线程读取快照时持锁拷贝，避免撕裂
+static uint16_t*         s_shadow       = nullptr;
+static SemaphoreHandle_t s_shadow_mtx   = nullptr;
+static bool              s_shadow_tried = false;
+
+static void _shadow_try_alloc(void) {
+    s_shadow_tried = true;
+    s_shadow_mtx = xSemaphoreCreateMutex();
+    if (s_shadow_mtx) s_shadow = (uint16_t*)heap_caps_malloc(SHOT_PIXELS * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    Serial.printf("[SHOT] 影子帧缓冲: %s\n", s_shadow ? "PSRAM 150KB（截图免重绘）" : "不可用，回退强制重绘采集");
+}
+
+static void _shadow_store(const lv_area_t* area, const uint8_t* px_map) {
+    const int w = area->x2 - area->x1 + 1;
+    const uint16_t* src = (const uint16_t*)px_map;
+    xSemaphoreTake(s_shadow_mtx, portMAX_DELAY);
+    for (int y = area->y1; y <= area->y2; y++, src += w) {
+        memcpy(&s_shadow[(size_t)y * SCREEN_W + area->x1], src, (size_t)w * 2);
+    }
+    xSemaphoreGive(s_shadow_mtx);
+}
+
 void screenshot_flush_tap(const lv_area_t* area, const uint8_t* px_map) {
+    // 首次 flush（开机整屏初绘）时分配，保证影子缓冲从完整的一帧开始
+    if (!s_shadow_tried) _shadow_try_alloc();
+    if (s_shadow) _shadow_store(area, px_map);
+
     shot_sink_t sink = s_sink;
     if (!sink || s_err) return;
     // 整屏重绘时 LVGL 按整行宽度、自上而下分条刷新；不符合则判定本次采集失败
@@ -37,8 +66,18 @@ void screenshot_flush_tap(const lv_area_t* area, const uint8_t* px_map) {
     s_next_row += h;
 }
 
+// 影子缓冲路径：按 10 行一条交给 sink（与 flush 条带同尺寸，复用 RLE 缓冲大小）
+// 仅在 LVGL 线程调用，期间不会有 flush 写入，画面天然一致
+static void _feed_shadow(shot_sink_t sink) {
+    for (int y = 0; y < SCREEN_H; y += 10) {
+        const int h = (SCREEN_H - y) < 10 ? (SCREEN_H - y) : 10;
+        sink(&s_shadow[(size_t)y * SCREEN_W], (size_t)h * SCREEN_W);
+    }
+}
+
 // 强制整屏重绘一次，期间每条像素交给 sink；返回是否完整采集 240 行
 static bool _capture(shot_sink_t sink) {
+    if (s_shadow) { _feed_shadow(sink); return true; }
     s_next_row = 0;
     s_err = false;
     s_sink = sink;
@@ -199,7 +238,50 @@ void screenshot_service(void) {
 static void _le16(uint8_t* p, uint16_t v) { p[0] = v & 0xFF; p[1] = v >> 8; }
 static void _le32(uint8_t* p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (v >> (8 * i)) & 0xFF; }
 
+// BMP 头：14 + 40 + 12（BI_BITFIELDS 掩码），高度取负 = 自顶向下
+static const uint32_t SHOT_BMP_IMG = (uint32_t)SHOT_PIXELS * 2;
+static const uint32_t SHOT_BMP_OFF = 14 + 40 + 12;
+static void _bmp_header(uint8_t* hdr);
+
+// 影子缓冲路径：持锁拷贝一份快照（PSRAM→PSRAM 约 1~2ms），在 HTTP 线程直接发送，不经 loop 线程
+static esp_err_t _http_send_shadow(httpd_req_t* req) {
+    uint16_t* snap = (uint16_t*)heap_caps_malloc(SHOT_BMP_IMG, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!snap) {
+        httpd_resp_set_status(req, "500 Internal Server Error");
+        return httpd_resp_sendstr(req, "no memory");
+    }
+    xSemaphoreTake(s_shadow_mtx, portMAX_DELAY);
+    memcpy(snap, s_shadow, SHOT_BMP_IMG);
+    xSemaphoreGive(s_shadow_mtx);
+
+    uint8_t hdr[SHOT_BMP_OFF];
+    _bmp_header(hdr);
+    httpd_resp_set_type(req, "image/bmp");
+    httpd_resp_set_hdr(req, "Content-Disposition", "inline; filename=\"pcdash_screen.bmp\"");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t res = httpd_resp_send_chunk(req, (const char*)hdr, SHOT_BMP_OFF);
+    const uint8_t* p = (const uint8_t*)snap;
+    for (uint32_t off = 0; res == ESP_OK && off < SHOT_BMP_IMG; off += 4096) {
+        const uint32_t n = (SHOT_BMP_IMG - off) < 4096 ? (SHOT_BMP_IMG - off) : 4096;
+        res = httpd_resp_send_chunk(req, (const char*)p + off, n);
+    }
+    heap_caps_free(snap);
+    if (res == ESP_OK) return httpd_resp_send_chunk(req, NULL, 0);
+    Serial.println("[SHOT] HTTP 截图中断");
+    return ESP_FAIL;
+}
+
+static void _bmp_header(uint8_t* hdr) {
+    memset(hdr, 0, SHOT_BMP_OFF);
+    hdr[0] = 'B'; hdr[1] = 'M';
+    _le32(hdr + 2, SHOT_BMP_OFF + SHOT_BMP_IMG); _le32(hdr + 10, SHOT_BMP_OFF);
+    _le32(hdr + 14, 40); _le32(hdr + 18, SCREEN_W); _le32(hdr + 22, (uint32_t)(-SCREEN_H));
+    _le16(hdr + 26, 1); _le16(hdr + 28, 16); _le32(hdr + 30, 3); _le32(hdr + 34, SHOT_BMP_IMG);
+    _le32(hdr + 54, 0xF800); _le32(hdr + 58, 0x07E0); _le32(hdr + 62, 0x001F);
+}
+
 esp_err_t screenshot_http_handler(httpd_req_t* req) {
+    if (s_shadow) return _http_send_shadow(req);
     if (s_http_state != SHOT_IDLE) {
         httpd_resp_set_status(req, "503 Service Unavailable");
         return httpd_resp_sendstr(req, "screenshot busy");
@@ -215,13 +297,9 @@ esp_err_t screenshot_http_handler(httpd_req_t* req) {
     s_http_abort = false;
     s_http_state = SHOT_REQUESTED;   // 交给 loop 线程渲染
 
-    // BMP 头：14 + 40 + 12（BI_BITFIELDS 掩码），高度取负 = 自顶向下
-    const uint32_t img = (uint32_t)SHOT_PIXELS * 2, off = 14 + 40 + 12;
-    uint8_t hdr[off] = {'B', 'M'};
-    _le32(hdr + 2, off + img); _le32(hdr + 10, off);
-    _le32(hdr + 14, 40); _le32(hdr + 18, SCREEN_W); _le32(hdr + 22, (uint32_t)(-SCREEN_H));
-    _le16(hdr + 26, 1); _le16(hdr + 28, 16); _le32(hdr + 30, 3); _le32(hdr + 34, img);
-    _le32(hdr + 54, 0xF800); _le32(hdr + 58, 0x07E0); _le32(hdr + 62, 0x001F);
+    const uint32_t img = SHOT_BMP_IMG, off = SHOT_BMP_OFF;
+    uint8_t hdr[SHOT_BMP_OFF];
+    _bmp_header(hdr);
 
     httpd_resp_set_type(req, "image/bmp");
     httpd_resp_set_hdr(req, "Content-Disposition", "inline; filename=\"pcdash_screen.bmp\"");
