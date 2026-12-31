@@ -70,7 +70,8 @@ static_assert(!PIN_IS_OPI_PSRAM(DHT11_PIN) && !PIN_IS_OPI_PSRAM(PIN_BUZZER_PWM) 
 #define CAM_PIN_PCLK           13   // 注意：MODE 3 (PIN_I2S_DIN_M3=13) 与此引脚互斥
 
 // ======== 按需 Web 摄像头服务参数 ========
-#define CAM_HTTP_PORT          80        // 轻量控制与单帧抓拍服务端口
+#define CAM_HTTP_PORT          80        // 网页服务端口（网页 + 摄像头 + 截图共用）
+#define APP_VERSION            "1.6.0"   // 固件版本（网页「系统」页显示）
 #define CAM_IDLE_TIMEOUT_MS    180000UL  // 3 分钟无网页访问自动关闭摄像头并释放内存
 #define CAM_MIN_FREE_HEAP_DRAM 50000U    // 无 PSRAM 模式下开启摄像头最低空闲堆门槛
 #define CAM_MIN_MAX_BLK_DRAM   24000U    // 无 PSRAM 模式下开启摄像头最低最大连续块门槛

@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PCDash</title>
+<style>
+:root{--bg:#0A0E14;--card:#141A22;--border:#222B36;--grid:#2C3846;--text:#F2F5F8;--sub:#A9B6C3;--dim:#6E7A88;
+--pri:#2EC5FF;--acc:#FFB547;--good:#3DDC84;--warn:#FFB547;--bad:#FF5A5F}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif}
+.num{font-variant-numeric:tabular-nums}
+header{position:sticky;top:0;z-index:5;background:rgba(10,14,20,.92);backdrop-filter:blur(6px);border-bottom:1px solid var(--border)}
+.bar{max-width:1080px;margin:auto;display:flex;align-items:center;gap:14px;padding:10px 16px;flex-wrap:wrap}
+.logo{font-weight:700;letter-spacing:.5px;font-size:17px}.logo b{color:var(--pri)}
+nav{display:flex;gap:4px;flex:1;flex-wrap:wrap}
+nav a{color:var(--sub);text-decoration:none;padding:6px 12px;border-radius:16px;font-size:14px}
+nav a.on{background:#1C3443;color:var(--text)}
+.right{display:flex;align-items:center;gap:10px;color:var(--sub);font-size:13px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--dim);display:inline-block;flex:none}
+.dot.ok{background:var(--good)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
+button,.btn{background:#1D2631;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 14px;font:inherit;font-size:14px;cursor:pointer;text-decoration:none;display:inline-block}
+button:hover,.btn:hover{border-color:#3A4858}
+button:disabled{opacity:.4;cursor:not-allowed}
+button.pri{background:#1C4A63;border-color:#2B6B8C}
+button.danger{background:#4A1F24;border-color:#7A2F36}
+button.sel{background:#1C3443;border-color:#2EC5FF66}
+main{max-width:1080px;margin:auto;padding:16px}
+section{display:none}section.on{display:block}
+.grid{display:grid;gap:14px}
+.g2{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.mt{margin-top:14px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px}
+.card h3{margin:0 0 12px;font-size:15px;color:var(--sub);font-weight:600;display:flex;align-items:center;gap:8px}
+.card h3 .sp{flex:1}
+.sname{display:flex;align-items:center;gap:8px;font-weight:700;font-size:16px}
+.sname i{width:4px;height:16px;border-radius:2px;display:inline-block}
+.badge{margin-left:auto;font-size:12px;font-weight:600;padding:2px 10px;border-radius:10px;border:1px solid currentColor;white-space:nowrap}
+.big{font-size:52px;font-weight:600;line-height:1.1;margin-top:8px}.big small{font-size:20px;color:var(--sub);margin-left:4px;vertical-align:top}
+.hb{height:5px;background:var(--border);border-radius:3px;margin:8px 0 12px;overflow:hidden}.hb div{height:100%;border-radius:3px;width:0;transition:width .6s}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:14px}.kv>span:nth-child(odd){color:var(--sub)}
+.note{font-size:13px;color:var(--dim);margin-top:8px}
+label{display:block;font-size:13px;color:var(--sub);margin:10px 0 4px}
+input,select{width:100%;background:#0F141B;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font:inherit}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.msg{font-size:13px;color:var(--sub);margin-top:8px;min-height:18px;word-break:break-word}
+.msg.ok{color:var(--good)}.msg.err{color:var(--bad)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{color:var(--sub);font-weight:600;text-align:left;padding:6px 8px;border-bottom:1px solid var(--border)}
+td{padding:6px 8px;border-bottom:1px solid var(--border)}
+tr.cur td{background:#18242F}
+.qbar{display:flex;align-items:center;gap:10px;font-size:13px;margin-top:6px}.qbar .hb{flex:1;margin:0}
+img.shot{width:100%;max-width:640px;image-rendering:pixelated;border-radius:8px;border:1px solid var(--border);display:block;margin-top:10px}
+/* 摄像头页 */
+.view{position:relative;width:100%;max-width:640px;margin:10px auto 0;aspect-ratio:4/3;border-radius:10px;overflow:hidden;background:#05080C;border:1px solid var(--border);display:flex;align-items:center;justify-content:center}
+.view canvas{width:100%;height:100%;object-fit:contain;display:none}
+.ph{padding:24px;text-align:center;color:var(--dim);font-size:14px;line-height:1.6}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.m{background:#0F141B;border:1px solid var(--border);border-radius:8px;padding:8px 10px}
+.mk{font-size:12px;color:var(--dim)}.mv{font-size:14px;font-weight:600;word-break:break-word}
+.cgrid{display:grid;grid-template-columns:1fr 1fr;gap:4px 14px}
+.cgrid label{display:flex;justify-content:space-between}
+input[type=range]{padding:0;accent-color:var(--pri)}
+.tgs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.tg{display:flex;align-items:center;justify-content:space-between;background:#0F141B;border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-size:14px;margin:0;color:var(--text)}
+.tg input{width:18px;height:18px;accent-color:var(--pri)}
+@media(max-width:600px){.big{font-size:42px}nav a{padding:6px 8px}.bar{gap:8px}.metrics,.cgrid,.tgs{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <div class="logo"><b>PC</b>Dash</div>
+  <nav>
+    <a href="#live" data-i="nav_live"></a><a href="#cam" data-i="nav_cam"></a><a href="#sys" data-i="nav_sys"></a>
+  </nav>
+  <div class="right"><span class="dot" id="conn"></span><span id="clock" class="num">--</span><button id="lang"></button></div>
+</div></header>
+
+<main>
+<!-- 概览 -->
+<section id="p-live">
+  <div class="grid g2">
+    <div class="card">
+      <div class="sname"><i style="background:var(--pri)"></i><span id="cpuName">CPU</span><span class="badge" id="pcBadge">--</span></div>
+      <div class="big num" id="cpuUse">--<small>%</small></div>
+      <div class="hb"><div id="cpuBar" style="background:var(--pri)"></div></div>
+      <div class="kv num" id="cpuKv"></div>
+    </div>
+    <div class="card">
+      <div class="sname"><i style="background:var(--acc)"></i><span id="gpuName">GPU</span></div>
+      <div class="big num" id="gpuUse">--<small>%</small></div>
+      <div class="hb"><div id="gpuBar" style="background:var(--acc)"></div></div>
+      <div class="kv num" id="gpuKv"></div>
+    </div>
+  </div>
+  <div class="grid g2 mt">
+    <div class="card"><h3 data-i="l_pcs"></h3><div id="pcList"></div></div>
+    <div class="card"><h3 data-i="l_env"></h3><div class="kv num" id="envKv"></div></div>
+  </div>
+  <div class="card mt">
+    <h3><span>Claude Code</span><span class="sp"></span><span class="badge" id="ccBadge">--</span></h3>
+    <div id="ccQuota"></div>
+    <div id="ccList" class="mt"></div>
+  </div>
+  <div class="card mt">
+    <h3 data-i="l_shot"></h3>
+    <div class="row" style="margin-top:0"><button id="shotBtn" data-i="refresh"></button><a class="btn" href="/screenshot.bmp" download="pcdash_screen.bmp" data-i="download"></a></div>
+    <img class="shot" id="shot" alt="">
+  </div>
+</section>
+
+<!-- 摄像头 -->
+<section id="p-cam">
+  <div class="card">
+    <h3><span data-i="c_title"></span><span class="sp"></span><span class="badge" id="camBadge">--</span></h3>
+    <div class="metrics">
+      <div class="m"><div class="mk" data-i="c_res"></div><div class="mv" id="mRes">--</div></div>
+      <div class="m"><div class="mk" data-i="c_heap"></div><div class="mv num" id="mHeap">--</div></div>
+      <div class="m"><div class="mk" data-i="c_lat"></div><div class="mv num" id="mLat">--</div></div>
+    </div>
+    <div class="row">
+      <button class="pri" id="btnStart" data-i="c_start"></button>
+      <button class="danger" id="btnStop" data-i="c_stop" disabled></button>
+      <button id="btnAF" data-i="c_af" disabled style="display:none"></button>
+      <button id="btnSave" data-i="c_snap" disabled></button>
+    </div>
+    <div class="view" id="viewBox"><canvas id="viewCanvas"></canvas><div class="ph" id="ph" data-i="c_ph"></div></div>
+    <div class="msg" id="camMsg"></div>
+  </div>
+  <div class="card mt">
+    <h3 data-i="c_rot"></h3>
+    <div class="row" style="margin-top:0" id="rotGrp">
+      <button data-rot="0">0°</button><button data-rot="90">90°</button><button data-rot="180">180°</button><button data-rot="270">270°</button>
+    </div>
+    <div class="cgrid">
+      <div><label data-i="c_fps"></label><select id="fps"><option value="500">2 FPS</option><option value="250" selected>4 FPS</option><option value="160">6 FPS</option></select></div>
+      <div><label data-i="c_pfs"></label><select id="framesize"></select></div>
+      <div><label data-i="c_sfs"></label><select id="snapfs"></select></div>
+      <div><label data-i="c_wb"></label><select id="wb_mode"></select></div>
+      <div><label><span data-i="c_q"></span><span id="v_quality">10</span></label><input id="quality" type="range" min="6" max="35" value="10"></div>
+      <div><label><span data-i="c_ae"></span><span id="v_ae_level">0</span></label><input id="ae_level" type="range" min="-2" max="2" value="0"></div>
+      <div><label><span data-i="c_bri"></span><span id="v_brightness">0</span></label><input id="brightness" type="range" min="-2" max="2" value="0"></div>
+      <div><label><span data-i="c_con"></span><span id="v_contrast">0</span></label><input id="contrast" type="range" min="-2" max="2" value="0"></div>
+      <div><label><span data-i="c_sat"></span><span id="v_saturation">0</span></label><input id="saturation" type="range" min="-2" max="2" value="0"></div>
+      <div><label><span data-i="c_sha"></span><span id="v_sharpness">1</span></label><input id="sharpness" type="range" min="-2" max="2" value="1"></div>
+      <div id="focusWrap" style="display:none"><label><span data-i="c_focus"></span><span id="v_focus">0</span></label><input id="focus" type="range" min="0" max="255" value="0"></div>
+    </div>
+    <div class="tgs">
+      <label class="tg"><span data-i="c_lenc"></span><input id="lenc" type="checkbox"></label>
+      <label class="tg"><span data-i="c_aec2"></span><input id="aec2" type="checkbox"></label>
+      <label class="tg"><span data-i="c_vflip"></span><input id="vflip" type="checkbox"></label>
+      <label class="tg"><span data-i="c_hmirror"></span><input id="hmirror" type="checkbox"></label>
+    </div>
+    <div class="note" data-i="c_note"></div>
+  </div>
+</section>
+
+<!-- 系统 -->
+<section id="p-sys">
+  <div class="grid g2">
+    <div class="card"><h3 data-i="s_info"></h3><div class="kv num" id="info"></div></div>
+    <div class="card">
+      <h3 data-i="s_maint"></h3>
+      <div class="row" style="margin-top:0"><button id="rebootBtn" data-i="s_reboot"></button></div>
+      <div class="msg" id="maintMsg"></div>
+    </div>
+  </div>
+</section>
+</main>
+
+<script>
+"use strict";
+/* ============ 多语言 ============ */
+const L = {
+  zh: {
+    nav_live: "概览", nav_cam: "摄像头", nav_sys: "系统",
+    refresh: "刷新", download: "下载", none: "无", never: "从未",
+    l_pcs: "数据源", l_env: "环境", l_shot: "屏幕截图",
+    k_temp: "温度", k_freq: "频率", k_power: "功耗", k_mem: "内存", k_vram: "显存", k_net: "网速",
+    k_room: "室内", k_weather: "天气", k_wind: "风", k_time: "设备时间", k_lunar: "农历",
+    src_wifi: "WiFi", src_usb: "USB", src_none: "无", online: "在线", offline: "离线", cur: "当前",
+    pc_slot: "槽位", pc_name: "名称", pc_src: "来源", pc_state: "状态", pc_age: "更新",
+    nopc: "暂无数据源",
+    cc_off: "未运行", cc_none: "暂无会话", cc_name: "会话", cc_state: "状态", cc_act: "动作", cc_mdl: "模型", cc_ctx: "上下文",
+    q5h: "5 小时额度", q7d: "7 天额度", reset_in: "后重置",
+    st_alarm: "告警", st_error: "错误", st_busy: "工作中", st_thinking: "思考中", st_success: "完成", st_off: "离线", st_unknown: "未知",
+    c_title: "Web 摄像头", c_res: "传感器 / 分辨率", c_heap: "空闲内存", c_lat: "单帧耗时",
+    c_start: "开启摄像头", c_stop: "关闭摄像头", c_af: "自动对焦", c_snap: "高清截图",
+    c_ph: "摄像头未开启（省电待机）。点击「开启摄像头」启动画面。",
+    c_rot: "画面与参数", c_fps: "刷新速率", c_pfs: "预览分辨率", c_sfs: "截图分辨率（原始 JPEG）", c_wb: "白平衡",
+    c_q: "JPEG 画质（越小越清晰）", c_ae: "曝光补偿", c_bri: "亮度", c_con: "对比度", c_sat: "饱和度", c_sha: "锐度", c_focus: "手动对焦",
+    c_lenc: "镜头校正 (LENC)", c_aec2: "进阶曝光 (AEC2)", c_vflip: "垂直翻转", c_hmirror: "水平镜像",
+    c_note: "摄像头默认关闭；离开本页签、切到后台或关闭网页会自动关闭，闲置 3 分钟也会自动关闭。旋转在浏览器内完成，不占设备算力。",
+    wb: ["自动", "晴天", "阴天", "办公室", "居家暖光"],
+    cam_on: "运行中 · {s}s 后休眠", cam_off: "已关闭",
+    cam_starting: "正在初始化摄像头…", cam_started: "摄像头已开启 {n}", cam_stopping: "正在关闭摄像头…", cam_stopped: "已关闭，内存已释放",
+    cam_afing: "正在自动对焦…", cam_af_ok: "对焦完成", cam_af_done: "对焦指令已执行，可微调手动对焦",
+    cam_snapping: "正在拍摄 {n}…", cam_saved: "已保存 {n}（{k} KB，{t} ms）", cam_set: "已更新 {k}={v}",
+    cam_leave: "已离开摄像头页，摄像头已自动关闭",
+    failed: "失败", reqfail: "请求失败，请检查设备连接", err: "错误",
+    s_info: "设备信息", s_maint: "维护", s_reboot: "重启设备", confirm_reboot: "确定重启设备？", rebooting: "正在重启…",
+    k_app: "固件", k_build: "编译时间", k_up: "运行时间", k_cpu: "CPU", k_heap: "空闲内存", k_heapmin: "最低空闲内存", k_block: "最大连续块",
+    k_psram: "空闲 PSRAM", k_mac: "MAC", k_host: "主机名", k_ssid: "WiFi", k_ip: "IP", k_rssi: "信号", k_reset: "上次复位原因",
+    d: "天", h: "时", m: "分", s: "秒"
+  },
+  en: {
+    nav_live: "Overview", nav_cam: "Camera", nav_sys: "System",
+    refresh: "Refresh", download: "Download", none: "None", never: "Never",
+    l_pcs: "Data sources", l_env: "Environment", l_shot: "Device screenshot",
+    k_temp: "Temp", k_freq: "Clock", k_power: "Power", k_mem: "Memory", k_vram: "VRAM", k_net: "Network",
+    k_room: "Room", k_weather: "Weather", k_wind: "Wind", k_time: "Device time", k_lunar: "Lunar",
+    src_wifi: "WiFi", src_usb: "USB", src_none: "None", online: "Online", offline: "Offline", cur: "Current",
+    pc_slot: "Slot", pc_name: "Name", pc_src: "Source", pc_state: "State", pc_age: "Updated",
+    nopc: "No data source yet",
+    cc_off: "Not running", cc_none: "No sessions", cc_name: "Session", cc_state: "State", cc_act: "Action", cc_mdl: "Model", cc_ctx: "Context",
+    q5h: "5-hour quota", q7d: "7-day quota", reset_in: "to reset",
+    st_alarm: "Alarm", st_error: "Error", st_busy: "Busy", st_thinking: "Thinking", st_success: "Done", st_off: "Off", st_unknown: "Unknown",
+    c_title: "Web camera", c_res: "Sensor / resolution", c_heap: "Free heap", c_lat: "Frame time",
+    c_start: "Start camera", c_stop: "Stop camera", c_af: "Autofocus", c_snap: "HD snapshot",
+    c_ph: "Camera is off (standby). Click \"Start camera\".",
+    c_rot: "Image & parameters", c_fps: "Refresh rate", c_pfs: "Preview resolution", c_sfs: "Snapshot resolution (raw JPEG)", c_wb: "White balance",
+    c_q: "JPEG quality (lower = better)", c_ae: "Exposure comp.", c_bri: "Brightness", c_con: "Contrast", c_sat: "Saturation", c_sha: "Sharpness", c_focus: "Manual focus",
+    c_lenc: "Lens correction", c_aec2: "AEC2", c_vflip: "Vertical flip", c_hmirror: "Horizontal mirror",
+    c_note: "The camera is off by default and stops automatically when you leave this tab, hide or close the page, or after 3 minutes idle. Rotation is done in the browser.",
+    wb: ["Auto", "Sunny", "Cloudy", "Office", "Home"],
+    cam_on: "Running · sleeps in {s}s", cam_off: "Off",
+    cam_starting: "Starting camera…", cam_started: "Camera started {n}", cam_stopping: "Stopping camera…", cam_stopped: "Stopped, memory released",
+    cam_afing: "Focusing…", cam_af_ok: "In focus", cam_af_done: "Autofocus done, fine-tune with manual focus if needed",
+    cam_snapping: "Capturing {n}…", cam_saved: "Saved {n} ({k} KB, {t} ms)", cam_set: "Updated {k}={v}",
+    cam_leave: "Left the camera tab, camera stopped",
+    failed: "Failed", reqfail: "Request failed, check the device connection", err: "Error",
+    s_info: "Device", s_maint: "Maintenance", s_reboot: "Reboot", confirm_reboot: "Reboot the device?", rebooting: "Rebooting…",
+    k_app: "Firmware", k_build: "Build", k_up: "Uptime", k_cpu: "CPU", k_heap: "Free heap", k_heapmin: "Min free heap", k_block: "Max block",
+    k_psram: "Free PSRAM", k_mac: "MAC", k_host: "Hostname", k_ssid: "WiFi", k_ip: "IP", k_rssi: "Signal", k_reset: "Last reset reason",
+    d: "d", h: "h", m: "m", s: "s"
+  }
+};
+const $ = id => document.getElementById(id);
+let lang = localStorage.getItem("pcdash_lang") || (navigator.language.startsWith("zh") ? "zh" : "en");
+const t = (k, p) => {
+  let s = (L[lang] && L[lang][k]) ?? L.zh[k] ?? k;
+  if (p && typeof s === "string") for (const x in p) s = s.replace("{" + x + "}", p[x]);
+  return s;
+};
+const esc = v => String(v ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const kv = rows => rows.map(([k, v]) => `<span>${esc(k)}</span><span>${v}</span>`).join("");
+const fmtDur = s => {
+  s = Math.max(0, s | 0);
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return d ? `${d}${t("d")} ${h}${t("h")}` : h ? `${h}${t("h")} ${m}${t("m")}` : m ? `${m}${t("m")} ${s % 60}${t("s")}` : `${s}${t("s")}`;
+};
+const fmtKB = b => b >= 1048576 ? (b / 1048576).toFixed(2) + " MB" : (b / 1024).toFixed(1) + " KB";
+const fmtRate = b => b >= 1048576 ? (b / 1048576).toFixed(1) + " MB/s" : b >= 1024 ? (b / 1024).toFixed(0) + " KB/s" : (b | 0) + " B/s";
+/* 进度条颜色：与设备端一致的绿/黄/红阈值 */
+const lvlColor = v => v >= 85 ? "var(--bad)" : v >= 60 ? "var(--warn)" : "var(--good)";
+const stColor = s => ({ alarm: "var(--bad)", error: "var(--bad)", busy: "var(--warn)", thinking: "var(--pri)", success: "var(--good)" }[s] || "var(--dim)");
+
+async function api(path, opt) {
+  const r = await fetch(path, Object.assign({ cache: "no-store" }, opt));
+  let d = null;
+  try { d = await r.json(); } catch (e) { }
+  if (!r.ok) throw new Error((d && d.error) || r.status);
+  return d;
+}
+function setConn(ok) { $("conn").className = "dot " + (ok ? "ok" : "bad"); }
+function msg(id, text, cls) { const e = $(id); e.textContent = text || ""; e.className = "msg" + (cls ? " " + cls : ""); }
+
+/* ============ 页签路由 ============ */
+const PAGES = { live: null, cam: null, sys: null };   // 各页的 enter/leave 回调在下方注册
+let curPage = "";
+function route() {
+  let p = location.hash.slice(1);
+  if (!(p in PAGES)) p = "live";
+  if (p === curPage) return;
+  const prev = curPage;
+  curPage = p;
+  if (prev && PAGES[prev] && PAGES[prev].leave) PAGES[prev].leave();
+  document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === "p-" + p));
+  document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + p));
+  if (PAGES[p] && PAGES[p].enter) PAGES[p].enter();
+}
+window.addEventListener("hashchange", route);
+
+/* ============ 概览 ============ */
+let liveTimer = null, lastNow = null;
+function renderNow(d) {
+  lastNow = d;
+  $("clock").textContent = d.time || "--";
+  const pc = (d.pcs || []).find(p => p.slot === d.cur) || (d.pcs || [])[0];
+  if (pc) {
+    $("cpuName").textContent = pc.cpuName || pc.id || "CPU";
+    $("cpuUse").innerHTML = `${Math.round(pc.cpu)}<small>%</small>`;
+    $("cpuBar").style.width = Math.min(100, pc.cpu) + "%";
+    $("cpuBar").style.background = lvlColor(pc.cpu);
+    $("pcBadge").textContent = pc.id;
+    $("pcBadge").style.color = pc.online ? "var(--good)" : "var(--dim)";
+    $("cpuKv").innerHTML = kv([
+      [t("k_temp"), pc.cpuTemp >= 0 ? pc.cpuTemp + " °C" : "--"],
+      [t("k_freq"), pc.cpuFreq ? pc.cpuFreq + " MHz" : "--"],
+      [t("k_power"), pc.cpuPower ? pc.cpuPower + " W" : "--"],
+      [t("k_mem"), `${Math.round(pc.mem.pct)}%  (${pc.mem.used.toFixed(1)} / ${pc.mem.total.toFixed(1)} GB)`],
+      [t("k_net"), `↑ ${fmtRate(pc.net.up)}  ↓ ${fmtRate(pc.net.dn)}`]
+    ]);
+    const g = pc.gpu;
+    $("gpuName").textContent = g.valid ? (g.name || "GPU") : "GPU";
+    $("gpuUse").innerHTML = g.valid ? `${g.usage}<small>%</small>` : "--<small>%</small>";
+    $("gpuBar").style.width = (g.valid ? Math.min(100, g.usage) : 0) + "%";
+    $("gpuBar").style.background = lvlColor(g.usage);
+    $("gpuKv").innerHTML = kv([
+      [t("k_temp"), g.valid && g.temp >= 0 ? g.temp + " °C" : "--"],
+      [t("k_power"), g.valid && g.power ? g.power + " W" : "--"],
+      [t("k_vram"), g.valid ? g.mem + "%" : "--"]
+    ]);
+  }
+  /* 数据源列表 */
+  const pcs = d.pcs || [];
+  $("pcList").innerHTML = pcs.length ? `<table><tr><th>${t("pc_name")}</th><th>${t("pc_src")}</th><th>${t("pc_state")}</th><th>${t("pc_age")}</th></tr>` +
+    pcs.map(p => `<tr class="${p.slot === d.cur ? "cur" : ""}"><td>${esc(p.id)}${p.slot === d.cur ? " ◀" : ""}</td><td>${p.src === 1 ? t("src_wifi") + (p.ip ? " " + esc(p.ip) : "") : p.src === 2 ? t("src_usb") : t("src_none")}</td>` +
+      `<td><span class="dot ${p.online ? "ok" : ""}"></span> ${p.online ? t("online") : t("offline")}</td><td class="num">${p.age >= 0 ? fmtDur(p.age) : "--"}</td></tr>`).join("") + "</table>"
+    : `<div class="note">${t("nopc")}</div>`;
+  /* 环境 */
+  const w = pc && pc.wth, lun = pc && pc.lun;
+  $("envKv").innerHTML = kv([
+    [t("k_time"), esc((d.date || "") + " " + (d.time || "--"))],
+    [t("k_room"), d.room && d.room.valid ? `${d.room.t} °C · ${d.room.h}%` : "--"],
+    [t("k_weather"), w && w.valid ? esc(`${w.city} ${w.desc} ${w.temp}°C · ${w.hum}%`) : "--"],
+    [t("k_wind"), w && w.valid ? esc(w.wind) : "--"],
+    [t("k_lunar"), lun && lun.valid ? esc(`${lun.gz_y} ${lun.mo}${lun.dy} ${lun.jq}`) : "--"]
+  ]);
+  /* Claude Code */
+  const cc = d.cc || {};
+  const st = cc.valid ? cc.state : "off";
+  $("ccBadge").textContent = cc.valid ? `${t("st_" + st)} · ${cc.count}` : t("cc_off");
+  $("ccBadge").style.color = stColor(st);
+  const q = cc.quota || {};
+  $("ccQuota").innerHTML = q.valid ? [[t("q5h"), q.h5, q.h5s], [t("q7d"), q.d7, q.d7s]].map(([n, v, s]) =>
+    `<div class="qbar"><span style="width:90px">${n}</span><div class="hb"><div style="width:${v}%;background:${lvlColor(v)}"></div></div><span class="num" style="width:150px">${v}% · ${fmtDur(s)} ${t("reset_in")}</span></div>`).join("") : "";
+  const ss = cc.sessions || [];
+  $("ccList").innerHTML = ss.length ? `<table><tr><th>${t("cc_name")}</th><th>${t("cc_state")}</th><th>${t("cc_act")}</th><th>${t("cc_mdl")}</th><th>${t("cc_ctx")}</th></tr>` +
+    ss.map(s => `<tr><td>${esc(s.name || s.id)}</td><td style="color:${stColor(s.state)}">${t("st_" + s.state)}</td><td>${esc(s.act)}</td><td>${esc(s.mdl)}</td><td class="num">${s.ctx >= 0 ? s.ctx + "%" : "--"}</td></tr>`).join("") + "</table>"
+    : `<div class="note">${t("cc_none")}</div>`;
+}
+async function pollNow() {
+  try { renderNow(await api("/api/now")); setConn(true); } catch (e) { setConn(false); }
+}
+function loadShot() { $("shot").src = "/screenshot.bmp?t=" + Date.now(); }
+$("shotBtn").onclick = loadShot;
+PAGES.live = {
+  enter() { pollNow(); loadShot(); liveTimer = setInterval(pollNow, 2000); },
+  leave() { clearInterval(liveTimer); liveTimer = null; }
+};
+
+/* ============ 摄像头 ============ */
+const cam = { active: false, afReady: false, timer: null, statTimer: null, loading: false, reqAt: 0, lastImg: null, snapping: false, rot: 0, fsOpts: [] };
+try { const r = Number(localStorage.getItem("pcdash_cam_rot")); if ([0, 90, 180, 270].includes(r)) cam.rot = r; } catch (e) { }
+const camMsg = (s, c) => msg("camMsg", s, c);
+const RANGES = ["quality", "ae_level", "brightness", "contrast", "saturation", "sharpness", "focus"];
+const CHECKS = ["lenc", "aec2", "vflip", "hmirror"];
+
+function fillWb() { $("wb_mode").innerHTML = t("wb").map((n, i) => `<option value="${i}">${n}</option>`).join(""); }
+function updateRotUI() { document.querySelectorAll("#rotGrp button").forEach(b => b.classList.toggle("sel", Number(b.dataset.rot) === cam.rot)); }
+function drawFrame(img) {
+  if (!img || !img.naturalWidth) return;
+  const cvs = $("viewCanvas"), ctx = cvs.getContext("2d");
+  const w = img.naturalWidth, h = img.naturalHeight, swap = cam.rot === 90 || cam.rot === 270;
+  const cw = swap ? h : w, ch = swap ? w : h;
+  if (cvs.width !== cw) cvs.width = cw;
+  if (cvs.height !== ch) cvs.height = ch;
+  $("viewBox").style.aspectRatio = `${cw}/${ch}`;
+  ctx.save(); ctx.clearRect(0, 0, cw, ch); ctx.translate(cw / 2, ch / 2); ctx.rotate(cam.rot * Math.PI / 180); ctx.drawImage(img, -w / 2, -h / 2); ctx.restore();
+}
+document.querySelectorAll("#rotGrp button").forEach(b => b.onclick = () => {
+  cam.rot = Number(b.dataset.rot);
+  try { localStorage.setItem("pcdash_cam_rot", String(cam.rot)); } catch (e) { }
+  updateRotUI();
+  if (cam.lastImg) drawFrame(cam.lastImg); else $("viewBox").style.aspectRatio = (cam.rot === 90 || cam.rot === 270) ? "3/4" : "4/3";
+});
+function fillFramesizes(maxFs, cur) {
+  const sel = $("framesize"), key = maxFs + "|" + cam.fsOpts.length;
+  if (sel.dataset.max !== key) {
+    sel.innerHTML = cam.fsOpts.filter(([v]) => v <= maxFs).map(([v, n]) => `<option value="${v}">${n}</option>`).join("");
+    sel.dataset.max = key;
+  }
+  sel.value = String(cur);
+}
+/* 截图档位：VGA 及以上，默认最高档，记住上次选择 */
+function fillSnapFs() {
+  const sel = $("snapfs"), key = String(cam.fsOpts.length ? cam.fsOpts[cam.fsOpts.length - 1][0] : 0);
+  if (sel.dataset.max === key) return;
+  const vga = (cam.fsOpts.find(([, n]) => n.startsWith("VGA")) || [0])[0];
+  const opts = cam.fsOpts.filter(([v]) => v >= vga);
+  sel.innerHTML = opts.map(([v, n]) => `<option value="${v}">${n}</option>`).join("");
+  sel.dataset.max = key;
+  let saved = null;
+  try { saved = localStorage.getItem("pcdash_cam_snapfs"); } catch (e) { }
+  if (saved && opts.some(([v]) => String(v) === saved)) sel.value = saved;
+  else if (opts.length) sel.value = String(opts[opts.length - 1][0]);
+}
+$("snapfs").onchange = () => { try { localStorage.setItem("pcdash_cam_snapfs", $("snapfs").value); } catch (e) { } };
+function applyCam(d) {
+  cam.active = !!d.active;
+  cam.afReady = !!d.af_ready;
+  $("camBadge").textContent = cam.active ? t("cam_on", { s: d.idle_left_s || 0 }) : t("cam_off");
+  $("camBadge").style.color = cam.active ? "var(--good)" : "var(--dim)";
+  $("mRes").textContent = (d.sensor && d.sensor !== "--" ? d.sensor + " · " : "") + (d.framesize_name || "--");
+  $("mHeap").textContent = d.free_heap ? fmtKB(d.free_heap) : "--";
+  $("btnStart").disabled = cam.active;
+  $("btnStop").disabled = !cam.active;
+  $("btnSave").disabled = !cam.active || cam.snapping;
+  $("btnAF").style.display = cam.afReady ? "" : "none";
+  $("btnAF").disabled = !cam.active || !cam.afReady;
+  $("focusWrap").style.display = cam.afReady ? "" : "none";
+  for (const k of RANGES) {
+    const el = $(k);
+    if (d[k] !== undefined && document.activeElement !== el) { el.value = d[k]; $("v_" + k).textContent = d[k]; }
+  }
+  $("wb_mode").value = String(d.wb_mode ?? 0);
+  for (const k of CHECKS) $(k).checked = !!d[k];
+  if (Array.isArray(d.fs_opts) && d.fs_opts.length) cam.fsOpts = d.fs_opts;
+  fillFramesizes(d.preview_max ?? d.max_framesize ?? 6, d.framesize ?? 6);
+  fillSnapFs();
+  $("viewCanvas").style.display = cam.active ? "block" : "none";
+  $("ph").style.display = cam.active ? "none" : "block";
+  if (!cam.active) { $("mLat").textContent = "--"; cam.lastImg = null; }
+}
+async function camStatus() {
+  try {
+    const d = await api("/api/camera/status");
+    applyCam(d); setConn(true);
+    if (d.active && !cam.loading && !cam.timer && !document.hidden) camNext(50);
+    if (!d.active) camStopLoop();
+  } catch (e) { setConn(false); }
+}
+function camStopLoop() { if (cam.timer) { clearTimeout(cam.timer); cam.timer = null; } cam.loading = false; }
+function camNext(ms) {
+  if (cam.timer) clearTimeout(cam.timer);
+  if (!cam.active || document.hidden || cam.snapping || curPage !== "cam") return;
+  cam.timer = setTimeout(camFrame, ms);
+}
+/* 串行拉帧：上一帧完成后才请求下一帧 */
+function camFrame() {
+  cam.timer = null;
+  if (!cam.active || document.hidden || cam.loading) return;
+  cam.loading = true;
+  cam.reqAt = performance.now();
+  const fail = () => { cam.loading = false; $("mLat").textContent = t("err"); if (cam.active) camStatus().then(() => { if (cam.active) camNext(800); }); };
+  fetch(`/api/camera/capture?t=${Date.now()}`, { cache: "no-store" }).then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); }).then(blob => {
+    const url = URL.createObjectURL(blob), img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      cam.loading = false; cam.lastImg = img; drawFrame(img);
+      if (!cam.snapping) $("btnSave").disabled = !cam.active;
+      $("mLat").textContent = `${Math.round(performance.now() - cam.reqAt)} ms · ${(blob.size / 1024).toFixed(0)} KB`;
+      camNext(Number($("fps").value) || 250);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); fail(); };
+    img.src = url;
+  }).catch(fail);
+}
+$("btnStart").onclick = async () => {
+  $("btnStart").disabled = true;
+  camMsg(t("cam_starting"));
+  try {
+    const d = await api("/api/camera/start", { method: "POST" });
+    applyCam(d);
+    camMsg(t("cam_started", { n: `${d.sensor || ""} ${d.framesize_name || ""}` }), "ok");
+    camNext(60);
+  } catch (e) { $("btnStart").disabled = false; camMsg(e.message || t("reqfail"), "err"); }
+};
+async function camStop(silent) {
+  camStopLoop();
+  if (!cam.active) return;
+  $("btnStop").disabled = true;
+  if (!silent) camMsg(t("cam_stopping"));
+  try { applyCam(await api("/api/camera/stop", { method: "POST" })); camMsg(silent ? t("cam_leave") : t("cam_stopped"), "ok"); }
+  catch (e) { camMsg(t("reqfail"), "err"); }
+}
+$("btnStop").onclick = () => camStop(false);
+$("btnAF").onclick = async () => {
+  $("btnAF").disabled = true;
+  camMsg(t("cam_afing"));
+  try { const d = await api("/api/camera/af", { method: "POST" }); camMsg(d.af_focused ? t("cam_af_ok") : t("cam_af_done"), "ok"); }
+  catch (e) { camMsg(e.message, "err"); }
+  finally { $("btnAF").disabled = !cam.active || !cam.afReady; }
+};
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+/* 高清截图：0° 直接保存原始 JPEG；其它角度在浏览器内旋转后重新编码 */
+$("btnSave").onclick = async () => {
+  if (!cam.active || cam.snapping) return;
+  const fs = $("snapfs").value, fsName = ($("snapfs").selectedOptions[0] || {}).textContent || fs;
+  cam.snapping = true; camStopLoop(); $("btnSave").disabled = true;
+  camMsg(t("cam_snapping", { n: fsName }));
+  const t0 = performance.now();
+  try {
+    const r = await fetch(`/api/camera/snapshot?fs=${encodeURIComponent(fs)}&t=${Date.now()}`, { cache: "no-store" });
+    if (!r.ok) { let e = t("failed"); try { e = (await r.json()).error || e; } catch (x) { } throw new Error(e); }
+    const blob = await r.blob(), dims = r.headers.get("X-Frame-Size") || "", dt = Math.round(performance.now() - t0), tag = dims ? "_" + dims : "", stamp = Date.now();
+    if (cam.rot === 0) downloadBlob(blob, `pcdash_cam${tag}_${stamp}.jpg`);
+    else {
+      const url = URL.createObjectURL(blob), img = new Image();
+      await new Promise((ok, ng) => { img.onload = ok; img.onerror = ng; img.src = url; });
+      URL.revokeObjectURL(url);
+      const w = img.naturalWidth, h = img.naturalHeight, swap = cam.rot === 90 || cam.rot === 270, cvs = document.createElement("canvas");
+      cvs.width = swap ? h : w; cvs.height = swap ? w : h;
+      const ctx = cvs.getContext("2d");
+      ctx.translate(cvs.width / 2, cvs.height / 2); ctx.rotate(cam.rot * Math.PI / 180); ctx.drawImage(img, -w / 2, -h / 2);
+      const out = await new Promise(res => cvs.toBlob(res, "image/jpeg", 0.95));
+      if (!out) throw new Error(t("failed"));
+      downloadBlob(out, `pcdash_cam${tag}_${cam.rot}deg_${stamp}.jpg`);
+    }
+    camMsg(t("cam_saved", { n: dims || fsName, k: (blob.size / 1024).toFixed(0), t: dt }), "ok");
+  } catch (e) { camMsg(e.message || t("reqfail"), "err"); }
+  finally { cam.snapping = false; $("btnSave").disabled = !cam.active; if (cam.active) camNext(100); }
+};
+async function camSet(k, v) {
+  try { const d = await api(`/api/camera/control?var=${encodeURIComponent(k)}&val=${encodeURIComponent(v)}`); applyCam(d); camMsg(t("cam_set", { k, v }), "ok"); }
+  catch (e) { camMsg(e.message || t("failed"), "err"); }
+}
+for (const k of RANGES) { $(k).oninput = () => $("v_" + k).textContent = $(k).value; $(k).onchange = () => camSet(k, $(k).value); }
+for (const k of CHECKS) $(k).onchange = () => camSet(k, $(k).checked ? 1 : 0);
+$("framesize").onchange = () => camSet("framesize", $("framesize").value);
+$("wb_mode").onchange = () => camSet("wb_mode", $("wb_mode").value);
+/* 页面关闭/隐藏时用 keepalive 请求关闭摄像头（普通 fetch 会被浏览器取消） */
+function camStopBeacon() {
+  camStopLoop();
+  if (cam.active) { fetch("/api/camera/stop", { method: "POST", keepalive: true }).catch(() => { }); cam.active = false; applyCam({ active: false }); camMsg(t("cam_leave"), "ok"); }
+}
+PAGES.cam = {
+  enter() { camStatus(); cam.statTimer = setInterval(camStatus, 5000); },
+  leave() { clearInterval(cam.statTimer); cam.statTimer = null; camStop(true); }
+};
+document.addEventListener("visibilitychange", () => { if (document.hidden && curPage === "cam") camStopBeacon(); });
+window.addEventListener("pagehide", camStopBeacon);
+
+/* ============ 系统 ============ */
+async function loadInfo() {
+  try {
+    const d = await api("/api/info");
+    setConn(true);
+    const w = d.wifi || {};
+    $("info").innerHTML = kv([
+      [t("k_app"), esc(`${d.app} v${d.version}`)], [t("k_build"), esc(d.build)], [t("k_up"), fmtDur(d.uptime)],
+      [t("k_cpu"), `${d.cpuMHz} MHz`], [t("k_heap"), fmtKB(d.heap)], [t("k_heapmin"), fmtKB(d.heapMin)], [t("k_block"), fmtKB(d.heapMaxBlock)],
+      [t("k_psram"), `${fmtKB(d.psram)} / ${fmtKB(d.psramTotal)}`], [t("k_mac"), esc(d.mac)], [t("k_host"), esc(d.hostname)],
+      [t("k_ssid"), esc(w.ssid || "--")], [t("k_ip"), esc(w.ip || "--")], [t("k_rssi"), w.connected ? w.rssi + " dBm" : "--"], [t("k_reset"), esc(d.reset)]
+    ]);
+  } catch (e) { setConn(false); }
+}
+$("rebootBtn").onclick = async () => {
+  if (!confirm(t("confirm_reboot"))) return;
+  try { await api("/api/reboot", { method: "POST" }); msg("maintMsg", t("rebooting"), "ok"); } catch (e) { msg("maintMsg", t("reqfail"), "err"); }
+};
+let sysTimer = null;
+PAGES.sys = { enter() { loadInfo(); sysTimer = setInterval(loadInfo, 5000); }, leave() { clearInterval(sysTimer); } };
+
+/* ============ 启动 ============ */
+function applyLang() {
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  document.querySelectorAll("[data-i]").forEach(e => e.textContent = t(e.dataset.i));
+  $("lang").textContent = lang === "zh" ? "EN" : "中文";
+  const wb = $("wb_mode").value;
+  fillWb(); $("wb_mode").value = wb || "0";
+  if (lastNow) renderNow(lastNow);
+}
+$("lang").onclick = () => { lang = lang === "zh" ? "en" : "zh"; localStorage.setItem("pcdash_lang", lang); applyLang(); if (curPage === "sys") loadInfo(); };
+applyLang();
+updateRotUI();
+route();
+</script>
+</body>
+</html>

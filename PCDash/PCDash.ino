@@ -15,6 +15,7 @@
 #include "config.h"
 #include "data_model.h"
 #include "camera_server.h"
+#include "web_server.h"
 #include "screenshot.h"
 #include "ui/ui.h"
 #include "drivers/lv_port_disp.h"
@@ -134,7 +135,7 @@ void setup() {
     // WiFi / NTP
     wifi_init();
     wifi_startPollTasks();   // 为每台 PC 启动独立 Poll Task（Core0）
-    camera_server_start_httpd();  // 若已连上 WiFi，启动按需 Web 摄像头控制页（默认不开启摄像头）
+    web_server_poll();       // 若已连上 WiFi，启动网页服务（含按需摄像头，默认不开启摄像头）
     app.sysState = STATE_WAITING_DATA;
 
     Serial.printf("[SETUP] 空闲堆: %d bytes\n", ESP.getFreeHeap());
@@ -156,6 +157,7 @@ void loop() {
     // ── 数据接收 & 网络 ──────────────────────────────────────
     serial_receive();
     wifi_poll();
+    web_server_poll();
     camera_server_poll();
     datahub_checkTimeout();
     cc_led_update();

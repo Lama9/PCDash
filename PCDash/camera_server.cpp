@@ -1,6 +1,6 @@
 // camera_server.cpp — 按需启停轻量级 Web 摄像头服务（方案 A：单端口 + 串行抓拍）
 // 设计要点：
-//   1. WiFi 连接后仅启动 80 端口控制页，默认不初始化摄像头（0 帧缓冲、0 带宽、0 额外发热）；
+//   1. 路由挂在 web_server.cpp 的统一 httpd 上（80 端口），默认不初始化摄像头（0 帧缓冲、0 带宽、0 额外发热）；
 //   2. 仅在网页手动点击开启或串口 CAM:ON 时才执行 esp_camera_init()；
 //   3. 强制隔离至 LEDC_TIMER_3 / LEDC_CHANNEL_7，避免与 cc_led.ino analogWrite() / tone() 冲突；
 //   4. 无 PSRAM 时优先尝试 CIF (400x296)，失败自动降级 QVGA (320x240)，默认 Q=10；
@@ -22,6 +22,7 @@
 #include "data_model.h"
 #include "camera_server.h"
 #include "screenshot.h"
+#include "web_server.h"
 
 extern AppState app;
 extern bool wifi_isConnected();
@@ -29,7 +30,6 @@ extern bool wifi_isConnected();
 // ── 内部状态与互斥锁 ──────────────────────────────────────────
 static portMUX_TYPE      s_mutex_init_mux = portMUX_INITIALIZER_UNLOCKED;
 static SemaphoreHandle_t s_cam_mutex      = NULL;
-static httpd_handle_t    s_httpd          = NULL;
 
 static volatile bool     s_cam_active     = false;
 static unsigned long     s_last_active_ms = 0;
@@ -289,489 +289,11 @@ static void _init_camera_config(camera_config_t* cfg, framesize_t fs, int qualit
     }
 }
 
-// ── 深色玻璃拟态响应式管理页（存入 Flash PROGMEM，0 RAM 驻留）──
-static const char CAM_INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<title>PCDash Web 摄像头</title>
-<style>
-:root{color-scheme:dark;--bg:#020617;--card:rgba(15,23,42,.82);--bd:rgba(148,163,184,.18);--tx:#e2e8f0;--mut:#94a3b8;--pri:#38bdf8;--ok:#22c55e;--err:#ef4444;--warn:#f59e0b}
-*{box-sizing:border-box;margin:0;padding:0}
-body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Microsoft YaHei",sans-serif;background:radial-gradient(circle at top,#0f172a 0%,var(--bg) 55%);color:var(--tx);min-height:100vh;padding:16px}
-.wrap{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
-.card{background:var(--card);backdrop-filter:blur(12px);border:1px solid var(--bd);border-radius:16px;padding:16px;box-shadow:0 12px 32px rgba(2,6,23,.45)}
-.hdr{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.title{font-size:1.15rem;font-weight:700;letter-spacing:.3px}
-.badge{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;font-size:.82rem;font-weight:600;border:1px solid var(--bd);background:rgba(30,41,59,.8);transition:.2s}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--mut);transition:.2s}
-.badge.on{color:#86efac;border-color:rgba(34,197,94,.4);background:rgba(20,83,45,.35)}
-.badge.on .dot{background:var(--ok);box-shadow:0 0 8px var(--ok)}
-.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
-.m{background:rgba(2,6,23,.55);border:1px solid rgba(148,163,184,.12);border-radius:10px;padding:8px 10px}
-.mk{font-size:.72rem;color:var(--mut);margin-bottom:2px}
-.mv{font-size:.86rem;font-weight:600;font-variant-numeric:tabular-nums;word-break:break-word}
-.btns{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
-button{flex:1;min-width:96px;border:none;border-radius:11px;padding:10px 12px;font-size:.88rem;font-weight:600;color:#fff;cursor:pointer;transition:transform .12s,opacity .15s,background .15s}
-button:active{transform:scale(.97)}
-button:disabled{opacity:.4;cursor:not-allowed}
-.b-start{background:linear-gradient(135deg,#0284c7,#2563eb)}
-.b-stop{background:linear-gradient(135deg,#dc2626,#991b1b)}
-.b-af{background:linear-gradient(135deg,#7c3aed,#4f46e5)}
-.b-save{background:linear-gradient(135deg,#0f766e,#0d9488)}
-.view{position:relative;width:100%;max-width:640px;margin:0 auto;aspect-ratio:4/3;border-radius:12px;overflow:hidden;background:#020617;border:1px solid rgba(148,163,184,.15);display:flex;align-items:center;justify-content:center;transition:aspect-ratio .2s ease}
-.view canvas{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;display:none}
-.ph{padding:24px;text-align:center;color:var(--mut);font-size:.92rem;line-height:1.6}
-.msg{margin-top:10px;min-height:1.2em;font-size:.84rem;color:var(--warn);word-break:break-word}
-.msg.ok{color:#86efac}
-.msg.err{color:#fca5a5}
-.sec{font-size:.78rem;color:var(--mut);font-weight:600;margin-bottom:8px;letter-spacing:.3px}
-.rot-grp{display:flex;gap:8px;margin-bottom:14px}
-.rot-btn{flex:1;min-width:0;padding:8px 0;border-radius:9px;background:rgba(30,41,59,.75);border:1px solid var(--bd);color:var(--tx);font-size:.85rem}
-.rot-btn.act{background:linear-gradient(135deg,#0284c7,#0ea5e9);border-color:rgba(56,189,248,.6);color:#fff}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.ctrl{display:flex;flex-direction:column;gap:6px}
-.ctrl.full{grid-column:1/-1}
-.ctrl label{font-size:.8rem;color:var(--mut);display:flex;justify-content:space-between}
-select,input[type=range]{width:100%;accent-color:var(--pri)}
-select{background:#0f172a;color:var(--tx);border:1px solid var(--bd);border-radius:9px;padding:8px 10px;font-size:.86rem}
-.toggles{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;grid-column:1/-1}
-.tg{display:flex;align-items:center;justify-content:space-between;background:rgba(2,6,23,.48);border:1px solid rgba(148,163,184,.14);border-radius:10px;padding:9px 12px;font-size:.84rem}
-.tg input{width:18px;height:18px;accent-color:var(--pri)}
-.note{font-size:.76rem;color:var(--mut);line-height:1.5;text-align:center}
-@media(max-width:520px){.metrics{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}.toggles{grid-template-columns:1fr}}
-</style>
-</head>
-<body>
-<div class="wrap">
-  <div class="card">
-    <div class="hdr">
-      <div class="title">PCDash Web 摄像头</div>
-      <div id="badge" class="badge"><span class="dot"></span><span id="badgeTxt">已关闭</span></div>
-    </div>
-    <div class="metrics">
-      <div class="m"><div class="mk">传感器 / 分辨率</div><div id="mRes" class="mv">--</div></div>
-      <div class="m"><div class="mk">空闲堆内存</div><div id="mHeap" class="mv">--</div></div>
-      <div class="m"><div class="mk">单帧耗时</div><div id="mLat" class="mv">--</div></div>
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="btns">
-      <button id="btnStart" class="b-start" onclick="startCam()">开启摄像头</button>
-      <button id="btnStop" class="b-stop" onclick="stopCam()" disabled>关闭摄像头</button>
-      <button id="btnAF" class="b-af" onclick="triggerAF()" disabled style="display:none">自动对焦</button>
-      <button id="btnSave" class="b-save" onclick="saveFrame()" disabled>高清截图</button>
-    </div>
-    <div id="viewBox" class="view">
-      <canvas id="viewCanvas"></canvas>
-      <div id="ph" class="ph">摄像头未开启（省电待机中）<br>点击上方「开启摄像头」启动画面</div>
-    </div>
-    <div id="msg" class="msg"></div>
-  </div>
-
-  <div class="card">
-    <div class="sec">画面旋转（前端 Canvas 实时旋转，保存同步转正，浏览器自动记忆）</div>
-    <div class="rot-grp">
-      <button class="rot-btn" data-rot="0" onclick="setRot(0)">0°</button>
-      <button class="rot-btn" data-rot="90" onclick="setRot(90)">90°</button>
-      <button class="rot-btn" data-rot="180" onclick="setRot(180)">180°</button>
-      <button class="rot-btn" data-rot="270" onclick="setRot(270)">270°</button>
-    </div>
-    <div class="grid">
-      <div class="ctrl">
-        <label for="fps"><span>刷新速率</span></label>
-        <select id="fps">
-          <option value="500">2 FPS（省流量 / 500ms）</option>
-          <option value="250" selected>4 FPS（默认 / 250ms）</option>
-          <option value="160">6 FPS（流畅 / 160ms）</option>
-        </select>
-      </div>
-      <div class="ctrl">
-        <label for="framesize"><span>预览分辨率</span></label>
-        <select id="framesize" onchange="setParam('framesize',this.value)"></select>
-      </div>
-      <div class="ctrl">
-        <label for="snapfs"><span>截图分辨率（原始 JPEG）</span></label>
-        <select id="snapfs" onchange="saveSnapFs()"></select>
-      </div>
-      <div class="ctrl">
-        <label for="wb_mode"><span>白平衡模式</span></label>
-        <select id="wb_mode" onchange="setParam('wb_mode',this.value)">
-          <option value="0">自动 (Auto)</option>
-          <option value="1">晴天 (Sunny)</option>
-          <option value="2">阴天 (Cloudy)</option>
-          <option value="3">办公室日光灯 (Office)</option>
-          <option value="4">居家暖光 (Home)</option>
-        </select>
-      </div>
-      <div class="ctrl">
-        <label for="quality"><span>JPEG 画质（越小越清晰）</span><span id="qVal">10</span></label>
-        <input id="quality" type="range" min="6" max="35" value="10" oninput="qVal.textContent=this.value" onchange="setParam('quality',this.value)">
-      </div>
-      <div class="ctrl">
-        <label for="ae_level"><span>曝光补偿 (AE)</span><span id="aeVal">0</span></label>
-        <input id="ae_level" type="range" min="-2" max="2" value="0" oninput="aeVal.textContent=this.value" onchange="setParam('ae_level',this.value)">
-      </div>
-      <div class="ctrl">
-        <label for="brightness"><span>亮度</span><span id="bVal">0</span></label>
-        <input id="brightness" type="range" min="-2" max="2" value="0" oninput="bVal.textContent=this.value" onchange="setParam('brightness',this.value)">
-      </div>
-      <div class="ctrl">
-        <label for="contrast"><span>对比度</span><span id="cVal">0</span></label>
-        <input id="contrast" type="range" min="-2" max="2" value="0" oninput="cVal.textContent=this.value" onchange="setParam('contrast',this.value)">
-      </div>
-      <div class="ctrl">
-        <label for="saturation"><span>饱和度</span><span id="satVal">0</span></label>
-        <input id="saturation" type="range" min="-2" max="2" value="0" oninput="satVal.textContent=this.value" onchange="setParam('saturation',this.value)">
-      </div>
-      <div class="ctrl">
-        <label for="sharpness"><span>锐度</span><span id="shVal">1</span></label>
-        <input id="sharpness" type="range" min="-2" max="2" value="1" oninput="shVal.textContent=this.value" onchange="setParam('sharpness',this.value)">
-      </div>
-      <div class="ctrl" id="focusWrap" style="display:none">
-        <label for="focus"><span>手动对焦 (0~255)</span><span id="fVal">0</span></label>
-        <input id="focus" type="range" min="0" max="255" value="0" oninput="fVal.textContent=this.value" onchange="setParam('focus',this.value)">
-      </div>
-      <div class="toggles">
-        <label class="tg"><span>镜头校正 (LENC)</span><input id="lenc" type="checkbox" checked onchange="setParam('lenc',this.checked?1:0)"></label>
-        <label class="tg"><span>进阶曝光 (AEC2)</span><input id="aec2" type="checkbox" checked onchange="setParam('aec2',this.checked?1:0)"></label>
-        <label class="tg"><span>垂直翻转</span><input id="vflip" type="checkbox" checked onchange="setParam('vflip',this.checked?1:0)"></label>
-        <label class="tg"><span>水平镜像</span><input id="hmirror" type="checkbox" onchange="setParam('hmirror',this.checked?1:0)"></label>
-      </div>
-    </div>
-  </div>
-  <div class="note">按需架构：关闭页面或闲置 3 分钟自动释放摄像头硬件与内存 · 单端口串行抓拍 · 0 额外 MCU 旋转开销</div>
-</div>
-<script>
-const $=id=>document.getElementById(id);
-// 档位列表由 /status 的 fs_opts 下发（[[枚举值,'名称'],...]），不在前端写死枚举值
-let FS_OPTS=[];
-let active=false,afReady=false,timer=null,loading=false,reqAt=0,lastImg=null,snapping=false;
-let rot=0;
-try{
-  const saved=Number(localStorage.getItem('pcdash_cam_rot'));
-  if([0,90,180,270].includes(saved)) rot=saved;
-}catch(e){}
-
-function showMsg(txt,cls){
-  const el=$('msg');
-  el.textContent=txt||'';
-  el.className='msg'+(cls?' '+cls:'');
-}
-
-function updateRotUI(){
-  document.querySelectorAll('.rot-btn').forEach(b=>{
-    b.classList.toggle('act',Number(b.dataset.rot)===rot);
-  });
-}
-
-function drawFrame(img){
-  if(!img||!img.naturalWidth) return;
-  const cvs=$('viewCanvas');
-  const ctx=cvs.getContext('2d');
-  const w=img.naturalWidth,h=img.naturalHeight;
-  const swap=(rot===90||rot===270);
-  const cw=swap?h:w,ch=swap?w:h;
-  if(cvs.width!==cw) cvs.width=cw;
-  if(cvs.height!==ch) cvs.height=ch;
-  $('viewBox').style.aspectRatio=`${cw}/${ch}`;
-  ctx.save();
-  ctx.clearRect(0,0,cw,ch);
-  ctx.translate(cw/2,ch/2);
-  ctx.rotate(rot*Math.PI/180);
-  ctx.drawImage(img,-w/2,-h/2);
-  ctx.restore();
-}
-
-function setRot(deg){
-  rot=deg;
-  try{localStorage.setItem('pcdash_cam_rot',String(deg));}catch(e){}
-  updateRotUI();
-  if(lastImg) drawFrame(lastImg);
-  else $('viewBox').style.aspectRatio=(deg===90||deg===270)?'3/4':'4/3';
-}
-
-function fillFramesizes(maxFs,cur){
-  const sel=$('framesize');
-  const key=maxFs+'|'+FS_OPTS.length;
-  if(sel.dataset.max!==key){
-    const opts=FS_OPTS.filter(([v])=>v<=maxFs);
-    sel.innerHTML=opts.map(([v,t])=>`<option value="${v}">${t}</option>`).join('');
-    sel.dataset.max=key;
-  }
-  sel.value=String(cur);
-}
-
-// 截图分辨率下拉框：全部可用档位，默认选最高档，浏览器记忆上次选择
-function fillSnapFs(){
-  const sel=$('snapfs');
-  const key=String(FS_OPTS.length?FS_OPTS[FS_OPTS.length-1][0]:0);
-  if(sel.dataset.max===key) return;
-  const opts=FS_OPTS.filter(([v])=>v>=(FS_OPTS.find(([,t])=>t.startsWith('VGA'))||[0])[0]);
-  sel.innerHTML=opts.map(([v,t])=>`<option value="${v}">${t}</option>`).join('');
-  sel.dataset.max=key;
-  let saved=null;
-  try{saved=localStorage.getItem('pcdash_cam_snapfs');}catch(e){}
-  if(saved&&opts.some(([v])=>String(v)===saved)) sel.value=saved;
-  else if(opts.length) sel.value=String(opts[opts.length-1][0]);
-}
-
-function saveSnapFs(){
-  try{localStorage.setItem('pcdash_cam_snapfs',$('snapfs').value);}catch(e){}
-}
-
-function syncRange(id,valId,v){
-  const el=$(id);
-  if(document.activeElement!==el){
-    el.value=v;
-    $(valId).textContent=v;
-  }
-}
-
-function applyStatus(d){
-  active=!!d.active;
-  afReady=!!d.af_ready;
-  $('badge').className='badge'+(active?' on':'');
-  $('badgeTxt').textContent=active?`运行中 · 休眠倒计时 ${d.idle_left_s||0}s`:'已关闭';
-  const sName=(d.sensor&&d.sensor!=='--')?`${d.sensor} · `:'';
-  $('mRes').textContent=sName+(d.framesize_name||'--');
-  $('mHeap').textContent=d.free_heap?`${(d.free_heap/1024).toFixed(1)} KB`:'--';
-  $('btnStart').disabled=active;
-  $('btnStop').disabled=!active;
-  $('btnSave').disabled=!active||snapping;
-  const btnAF=$('btnAF');
-  if(afReady){
-    btnAF.style.display='';
-    btnAF.disabled=!active;
-    $('focusWrap').style.display='';
-  }else{
-    btnAF.style.display='none';
-    btnAF.disabled=true;
-    $('focusWrap').style.display='none';
-  }
-  syncRange('quality','qVal',d.quality);
-  syncRange('ae_level','aeVal',d.ae_level??0);
-  syncRange('brightness','bVal',d.brightness??0);
-  syncRange('contrast','cVal',d.contrast??0);
-  syncRange('saturation','satVal',d.saturation??0);
-  syncRange('sharpness','shVal',d.sharpness??1);
-  syncRange('focus','fVal',d.focus??0);
-  $('wb_mode').value=String(d.wb_mode??0);
-  $('lenc').checked=!!d.lenc;
-  $('aec2').checked=!!d.aec2;
-  $('vflip').checked=!!d.vflip;
-  $('hmirror').checked=!!d.hmirror;
-  if(Array.isArray(d.fs_opts)&&d.fs_opts.length) FS_OPTS=d.fs_opts;
-  fillFramesizes(d.preview_max??d.max_framesize??6,d.framesize??6);
-  fillSnapFs();
-  if(active){
-    $('viewCanvas').style.display='block';
-    $('ph').style.display='none';
-  }else{
-    $('viewCanvas').style.display='none';
-    $('ph').style.display='block';
-    $('mLat').textContent='--';
-    lastImg=null;
-    $('btnSave').disabled=true;
-  }
-}
-
-async function fetchStatus(){
-  try{
-    const r=await fetch('/api/camera/status',{cache:'no-store'});
-    const d=await r.json();
-    applyStatus(d);
-    if(d.active&&!loading&&!timer&&!document.hidden) scheduleNext(50);
-    if(!d.active) stopLoop();
-  }catch(e){}
-}
-
-function stopLoop(){
-  if(timer){clearTimeout(timer);timer=null;}
-  loading=false;
-}
-
-function scheduleNext(ms){
-  if(timer) clearTimeout(timer);
-  if(!active||document.hidden||snapping) return;
-  timer=setTimeout(loadFrame,ms);
-}
-
-function loadFrame(){
-  timer=null;
-  if(!active||document.hidden||loading) return;
-  loading=true;
-  reqAt=performance.now();
-  const fail=()=>{
-    loading=false;
-    $('mLat').textContent='错误';
-    if(active) fetchStatus().then(()=>{if(active) scheduleNext(800);});
-  };
-  // 以 blob 方式拉取，便于显示单帧大小（KB）；请求串行，上一帧未完成不会发下一帧
-  fetch(`/api/camera/capture?t=${Date.now()}`,{cache:'no-store'}).then(r=>{
-    if(!r.ok) throw new Error(r.status);
-    return r.blob();
-  }).then(blob=>{
-    const url=URL.createObjectURL(blob);
-    const img=new Image();
-    img.onload=()=>{
-      URL.revokeObjectURL(url);
-      loading=false;
-      lastImg=img;
-      drawFrame(img);
-      if(!snapping) $('btnSave').disabled=!active;
-      const dt=Math.round(performance.now()-reqAt);
-      $('mLat').textContent=`${dt} ms · ${(blob.size/1024).toFixed(0)} KB`;
-      scheduleNext(Number($('fps').value)||250);
-    };
-    img.onerror=()=>{URL.revokeObjectURL(url);fail();};
-    img.src=url;
-  }).catch(fail);
-}
-
-async function startCam(){
-  $('btnStart').disabled=true;
-  showMsg('正在初始化摄像头与 ISP 参数...','');
-  try{
-    const r=await fetch('/api/camera/start',{method:'POST',cache:'no-store'});
-    const d=await r.json();
-    applyStatus(d);
-    if(r.ok&&d.ok){
-      const afTip=d.af_ready?'（自动对焦已就绪）':(d.af_supported?'（AF固件未响应，按定焦运行）':'');
-      showMsg(`摄像头已开启 ${d.sensor||''} ${d.framesize_name||''}${afTip}`,'ok');
-      scheduleNext(60);
-    }else{
-      showMsg(d.error||'开启失败','err');
-    }
-  }catch(e){
-    $('btnStart').disabled=false;
-    showMsg('请求失败，请检查设备连接','err');
-  }
-}
-
-async function stopCam(){
-  stopLoop();
-  $('btnStop').disabled=true;
-  showMsg('正在关闭摄像头并释放内存...','');
-  try{
-    const r=await fetch('/api/camera/stop',{method:'POST',cache:'no-store'});
-    const d=await r.json();
-    applyStatus(d);
-    showMsg('已关闭，内存已回收','ok');
-  }catch(e){
-    showMsg('关闭请求失败','err');
-  }
-}
-
-async function triggerAF(){
-  if(!active||!afReady) return;
-  $('btnAF').disabled=true;
-  showMsg('正在自动对焦...','');
-  try{
-    const r=await fetch('/api/camera/af',{method:'POST',cache:'no-store'});
-    const d=await r.json();
-    if(r.ok&&d.ok){
-      showMsg(d.af_focused?'自动对焦完成（已合焦）':'对焦指令已执行（如仍虚可微调手动对焦）','ok');
-    }else{
-      showMsg(d.error||'自动对焦失败','err');
-    }
-  }catch(e){
-    showMsg('自动对焦请求失败','err');
-  }finally{
-    $('btnAF').disabled=!active||!afReady;
-  }
-}
-
-function downloadBlob(blob,name){
-  const url=URL.createObjectURL(blob);
-  const a=document.createElement('a');
-  a.href=url;
-  a.download=name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(()=>URL.revokeObjectURL(url),1500);
-}
-
-// 高清截图：设备端临时切到截图档位抓一帧原始 JPEG；0° 时直接保存原图（不经 canvas 二次编码），
-// 其他角度在浏览器内旋转后以 0.95 画质重新编码
-async function saveFrame(){
-  if(!active||snapping) return;
-  const fs=$('snapfs').value;
-  const fsName=($('snapfs').selectedOptions[0]||{}).textContent||fs;
-  snapping=true;
-  stopLoop();
-  $('btnSave').disabled=true;
-  showMsg(`正在拍摄 ${fsName} 高清截图...`,'');
-  const t0=performance.now();
-  try{
-    const r=await fetch(`/api/camera/snapshot?fs=${encodeURIComponent(fs)}&t=${Date.now()}`,{cache:'no-store'});
-    if(!r.ok){
-      let err='截图失败';
-      try{err=(await r.json()).error||err;}catch(e){}
-      throw new Error(err);
-    }
-    const blob=await r.blob();
-    const dims=r.headers.get('X-Frame-Size')||'';
-    const dt=Math.round(performance.now()-t0);
-    const stamp=Date.now();
-    const tag=dims?`_${dims}`:'';
-    if(rot===0){
-      downloadBlob(blob,`pcdash_cam${tag}_${stamp}.jpg`);
-    }else{
-      const url=URL.createObjectURL(blob);
-      const img=new Image();
-      await new Promise((ok,ng)=>{img.onload=ok;img.onerror=ng;img.src=url;});
-      URL.revokeObjectURL(url);
-      const w=img.naturalWidth,h=img.naturalHeight,swap=(rot===90||rot===270);
-      const cvs=document.createElement('canvas');
-      cvs.width=swap?h:w;cvs.height=swap?w:h;
-      const ctx=cvs.getContext('2d');
-      ctx.translate(cvs.width/2,cvs.height/2);
-      ctx.rotate(rot*Math.PI/180);
-      ctx.drawImage(img,-w/2,-h/2);
-      const out=await new Promise(res=>cvs.toBlob(res,'image/jpeg',0.95));
-      if(!out) throw new Error('旋转编码失败');
-      downloadBlob(out,`pcdash_cam${tag}_${rot}deg_${stamp}.jpg`);
-    }
-    showMsg(`已保存 ${dims||fsName} 截图（${(blob.size/1024).toFixed(0)} KB，耗时 ${dt} ms）`,'ok');
-  }catch(e){
-    showMsg(e.message||'截图请求失败','err');
-  }finally{
-    snapping=false;
-    $('btnSave').disabled=!active;
-    if(active) scheduleNext(100);
-  }
-}
-
-async function setParam(k,v){
-  try{
-    const r=await fetch(`/api/camera/control?var=${encodeURIComponent(k)}&val=${encodeURIComponent(v)}`,{cache:'no-store'});
-    const d=await r.json();
-    if(!r.ok||!d.ok){showMsg(d.error||'参数设置失败','err');}
-    else{showMsg(`已更新 ${k}=${v}`,'ok');applyStatus(d);}
-  }catch(e){showMsg('参数请求失败','err');}
-}
-
-document.addEventListener('visibilitychange',()=>{
-  if(document.hidden){stopLoop();}
-  else if(active){scheduleNext(100);}
-});
-
-updateRotUI();
-$('viewBox').style.aspectRatio=(rot===90||rot===270)?'3/4':'4/3';
-fetchStatus();
-setInterval(fetchStatus,5000);
-</script>
-</body>
-</html>
-)rawliteral";
+// 网页已迁移到 tools/web_gen/src/index.html（单页应用的「摄像头」页签），由 web_server.cpp 统一提供
 
 // ── 摄像头启停与状态管理 ──────────────────────────────────────
 bool camera_server_is_httpd_running(void) {
-    return (s_httpd != NULL);
+    return web_server_is_running();
 }
 
 bool camera_server_is_cam_active(void) {
@@ -969,12 +491,6 @@ void camera_server_stop_cam(const char* reason) {
 }
 
 // ── HTTP 路由回调 ─────────────────────────────────────────────
-static esp_err_t _index_handler(httpd_req_t* req) {
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store, no-cache");
-    return httpd_resp_send(req, CAM_INDEX_HTML, HTTPD_RESP_USE_STRLEN);
-}
-
 static esp_err_t _status_handler(httpd_req_t* req) {
     char json[1024];   // 含 fs_opts 档位列表
     _build_status_json(json, sizeof(json), true, s_last_error);
@@ -1281,61 +797,28 @@ static esp_err_t _control_handler(httpd_req_t* req) {
 }
 
 // ── 服务启动、轮询与状态输出 ──────────────────────────────────
-static void _register_uri(const char* uri, httpd_method_t method, esp_err_t (*handler)(httpd_req_t*)) {
-    httpd_uri_t u = {};
-    u.uri      = uri;
-    u.method   = method;
-    u.handler  = handler;
-    u.user_ctx = NULL;
-    httpd_register_uri_handler(s_httpd, &u);
-}
-
-void camera_server_start_httpd(void) {
+// 由 web_server.cpp 在 httpd 启动后调用，挂载摄像头路由（默认不开启摄像头）
+void camera_server_register_routes(void) {
     _ensure_mutex();
-    if (s_httpd != NULL || !wifi_isConnected()) return;
-
-    httpd_config_t config   = HTTPD_DEFAULT_CONFIG();
-    config.server_port      = CAM_HTTP_PORT;
-    config.stack_size       = 5120;
-    config.max_uri_handlers = 10;
-    config.max_open_sockets = 4;
-    config.lru_purge_enable = true;
-    config.core_id          = 0;
-
-    esp_err_t err = httpd_start(&s_httpd, &config);
-    if (err != ESP_OK) {
-        s_httpd = NULL;
-        Serial.printf("[CAM] HTTP 服务启动失败: 0x%x\n", (unsigned)err);
-        return;
-    }
-
-    _register_uri("/",                   HTTP_GET,  _index_handler);
-    _register_uri("/api/camera/status",  HTTP_GET,  _status_handler);
-    _register_uri("/api/camera/start",   HTTP_POST, _start_handler);
-    _register_uri("/api/camera/stop",    HTTP_POST, _stop_handler);
-    _register_uri("/api/camera/af",      HTTP_POST, _af_handler);
-    _register_uri("/api/camera/capture", HTTP_GET,  _capture_handler);
-    _register_uri("/api/camera/control", HTTP_GET,  _control_handler);
-    _register_uri("/api/camera/snapshot", HTTP_GET, _snapshot_handler);   // 高清截图
-    _register_uri("/screenshot.bmp",     HTTP_GET,  screenshot_http_handler);   // 屏幕截图
-
-    Serial.printf("[CAM] Web 控制页已就绪: http://%s/ (按需待机，未开启摄像头)\n",
-                  WiFi.localIP().toString().c_str());
+    web_server_register("/api/camera/status",   HTTP_GET,  _status_handler);
+    web_server_register("/api/camera/start",    HTTP_POST, _start_handler);
+    web_server_register("/api/camera/stop",     HTTP_POST, _stop_handler);
+    web_server_register("/api/camera/af",       HTTP_POST, _af_handler);
+    web_server_register("/api/camera/capture",  HTTP_GET,  _capture_handler);
+    web_server_register("/api/camera/control",  HTTP_GET,  _control_handler);
+    web_server_register("/api/camera/snapshot", HTTP_GET,  _snapshot_handler);   // 高清截图
 }
 
 void camera_server_poll(void) {
-    if (wifi_isConnected() && s_httpd == NULL) {
-        camera_server_start_httpd();
-    }
     if (s_cam_active && (millis() - s_last_active_ms >= CAM_IDLE_TIMEOUT_MS)) {
         camera_server_stop_cam("空闲3分钟自动休眠");
     }
 }
 
 void camera_server_print_status(void) {
-    if (s_httpd != NULL && wifi_isConnected()) {
+    if (web_server_is_running() && wifi_isConnected()) {
         Serial.printf("  Web 服务: 已就绪 (http://%s/)\n", WiFi.localIP().toString().c_str());
-    } else if (s_httpd != NULL) {
+    } else if (web_server_is_running()) {
         Serial.println("  Web 服务: 已启动 (WiFi 断开)");
     } else {
         Serial.println("  Web 服务: 未启动 (等待 WiFi 连接)");
