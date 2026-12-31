@@ -4,6 +4,7 @@
 //   2. 仅在网页手动点击开启或串口 CAM:ON 时才执行 esp_camera_init()；
 //   3. 强制隔离至 LEDC_TIMER_3 / LEDC_CHANNEL_7，避免与 cc_led.ino analogWrite() / tone() 冲突；
 //   4. 无 PSRAM 时优先尝试 CIF (400x296)，失败自动降级 QVGA (320x240)，默认 Q=10；
+//      有 PSRAM 时 JPEG 双缓冲放 PSRAM（各 1MB），预览最高 HD，「高清截图」最高到传感器上限（OV5640=5MP）；
 //   5. 自动识别传感器型号（如 OV5640），开启全套 ISP 调优与 AF 自动/手动对焦支持；
 //   6. Web 前端使用 <canvas> 实现 0°/90°/180°/270° 旋转渲染与转正保存（0 额外 MCU 开销）。
 
@@ -70,22 +71,61 @@ static void _set_err(const char* msg, char* errBuf, size_t errBufSize) {
     }
 }
 
+// 支持的分辨率档位表（按像素数递增；网页下拉框由 /status 的 fs_opts 动态生成，避免前端写死枚举值）
+typedef struct { framesize_t fs; const char* name; } cam_fs_opt_t;
+static const cam_fs_opt_t CAM_FS_TABLE[] = {
+    { FRAMESIZE_QQVGA,   "QQVGA (160x120)"  },
+    { FRAMESIZE_240X240, "240x240"          },
+    { FRAMESIZE_QVGA,    "QVGA (320x240)"   },
+    { FRAMESIZE_CIF,     "CIF (400x296)"    },
+    { FRAMESIZE_VGA,     "VGA (640x480)"    },
+    { FRAMESIZE_SVGA,    "SVGA (800x600)"   },
+    { FRAMESIZE_XGA,     "XGA (1024x768)"   },
+    { FRAMESIZE_HD,      "HD (1280x720)"    },
+    { FRAMESIZE_SXGA,    "SXGA (1280x1024)" },
+    { FRAMESIZE_UXGA,    "UXGA (1600x1200)" },
+    { FRAMESIZE_FHD,     "FHD (1920x1080)"  },
+    { FRAMESIZE_QXGA,    "QXGA (2048x1536)" },
+    { FRAMESIZE_QSXGA,   "QSXGA (2560x1920)" },   // OV5640 驱动上报的 max_size
+    { FRAMESIZE_5MP,     "5MP (2592x1944)"  },
+};
+static const size_t CAM_FS_COUNT = sizeof(CAM_FS_TABLE) / sizeof(CAM_FS_TABLE[0]);
+
+// 有 PSRAM 时的预览上限（再高则 WiFi 逐帧拉取过慢，高分辨率走「高清截图」）
+#define CAM_PREVIEW_MAX_PSRAM   FRAMESIZE_HD
+// 有 PSRAM 时的 JPEG 帧缓冲大小（×fb_count=2 → 约 2MB PSRAM），足以容纳 5MP Q≥10 的 JPEG
+#define CAM_PSRAM_JPEG_BUF      (1024U * 1024U)
+
+static framesize_t       s_preview_max     = FRAMESIZE_QVGA;   // 预览允许的最高档
+// s_max_framesize 表示截图允许的最高档（无 PSRAM 时与预览上限相同）
+
 static const char* _framesize_name(framesize_t fs) {
-    switch (fs) {
-        case FRAMESIZE_QQVGA:   return "QQVGA (160x120)";
-        case FRAMESIZE_240X240: return "240x240";
-        case FRAMESIZE_QVGA:    return "QVGA (320x240)";
-        case FRAMESIZE_CIF:     return "CIF (400x296)";
-        case FRAMESIZE_VGA:     return "VGA (640x480)";
-        case FRAMESIZE_SVGA:    return "SVGA (800x600)";
-        default:                return "UNKNOWN";
+    for (size_t i = 0; i < CAM_FS_COUNT; i++) {
+        if (CAM_FS_TABLE[i].fs == fs) return CAM_FS_TABLE[i].name;
     }
+    return "UNKNOWN";
 }
 
 static bool _is_supported_framesize(int val) {
-    return (val == FRAMESIZE_QQVGA || val == FRAMESIZE_240X240 ||
-            val == FRAMESIZE_QVGA  || val == FRAMESIZE_CIF ||
-            val == FRAMESIZE_VGA   || val == FRAMESIZE_SVGA);
+    for (size_t i = 0; i < CAM_FS_COUNT; i++) {
+        if ((int)CAM_FS_TABLE[i].fs == val) return true;
+    }
+    return false;
+}
+
+// 输出不超过 maxFs 的档位 JSON 数组：[[枚举值,"名称"],...]
+static size_t _append_fs_opts(char* buf, size_t bufSize, framesize_t maxFs) {
+    size_t n = 0;
+    n += snprintf(buf + n, bufSize - n, "[");
+    bool first = true;
+    for (size_t i = 0; i < CAM_FS_COUNT && n < bufSize; i++) {
+        if (CAM_FS_TABLE[i].fs > maxFs) continue;
+        n += snprintf(buf + n, bufSize - n, "%s[%d,\"%s\"]", first ? "" : ",",
+                      (int)CAM_FS_TABLE[i].fs, CAM_FS_TABLE[i].name);
+        first = false;
+    }
+    if (n < bufSize) n += snprintf(buf + n, bufSize - n, "]");
+    return n;
 }
 
 static uint32_t _idle_left_sec(void) {
@@ -104,7 +144,7 @@ static esp_err_t _send_json(httpd_req_t* req, const char* status, const char* js
 
 static void _build_status_json(char* buf, size_t bufSize, bool ok, const char* errMsg) {
     const char* err = errMsg ? errMsg : s_last_error;
-    snprintf(
+    int n = snprintf(
         buf, bufSize,
         "{\"ok\":%s,\"active\":%s,\"mode\":%u,\"psram\":%s,"
         "\"sensor\":\"%s\",\"af_supported\":%s,\"af_ready\":%s,"
@@ -113,7 +153,7 @@ static void _build_status_json(char* buf, size_t bufSize, bool ok, const char* e
         "\"quality\":%d,\"vflip\":%d,\"hmirror\":%d,"
         "\"brightness\":%d,\"contrast\":%d,\"saturation\":%d,\"sharpness\":%d,"
         "\"ae_level\":%d,\"wb_mode\":%d,\"lenc\":%d,\"aec2\":%d,\"focus\":%d,"
-        "\"idle_left_s\":%lu,\"error\":\"%s\"}",
+        "\"idle_left_s\":%lu,\"error\":\"%s\",\"preview_max\":%d,\"fs_opts\":",
         ok ? "true" : "false",
         s_cam_active ? "true" : "false",
         (unsigned)app.hardwareMode,
@@ -139,8 +179,16 @@ static void _build_status_json(char* buf, size_t bufSize, bool ok, const char* e
         s_cur_aec2,
         s_cur_focus,
         (unsigned long)_idle_left_sec(),
-        err
+        err,
+        (int)s_preview_max
     );
+    if (n < 0 || (size_t)n >= bufSize) return;
+    // 追加截图可用档位列表（预览档位由前端按 preview_max 过滤）
+    size_t m = (size_t)n + _append_fs_opts(buf + n, bufSize - n, s_max_framesize);
+    if (m + 1 < bufSize) {
+        buf[m] = '}';
+        buf[m + 1] = '\0';
+    }
 }
 
 // ── 传感器 ISP 调优与 AF 辅助 ─────────────────────────────────
@@ -232,6 +280,8 @@ static void _init_camera_config(camera_config_t* cfg, framesize_t fs, int qualit
         cfg->fb_count     = 2;
         cfg->fb_location  = CAMERA_FB_IN_PSRAM;
         cfg->grab_mode    = CAMERA_GRAB_LATEST;
+        // 显式指定 JPEG 帧缓冲大小：默认按初始化分辨率分配，之后切到更高档会溢出 (FB-OVF)
+        cfg->jpeg_buffer_size = CAM_PSRAM_JPEG_BUF;
     } else {
         cfg->fb_count     = 1;
         cfg->fb_location  = CAMERA_FB_IN_DRAM;
@@ -312,7 +362,7 @@ select{background:#0f172a;color:var(--tx);border:1px solid var(--bd);border-radi
       <button id="btnStart" class="b-start" onclick="startCam()">开启摄像头</button>
       <button id="btnStop" class="b-stop" onclick="stopCam()" disabled>关闭摄像头</button>
       <button id="btnAF" class="b-af" onclick="triggerAF()" disabled style="display:none">自动对焦</button>
-      <button id="btnSave" class="b-save" onclick="saveFrame()" disabled>保存当前帧</button>
+      <button id="btnSave" class="b-save" onclick="saveFrame()" disabled>高清截图</button>
     </div>
     <div id="viewBox" class="view">
       <canvas id="viewCanvas"></canvas>
@@ -339,8 +389,12 @@ select{background:#0f172a;color:var(--tx);border:1px solid var(--bd);border-radi
         </select>
       </div>
       <div class="ctrl">
-        <label for="framesize"><span>分辨率</span></label>
+        <label for="framesize"><span>预览分辨率</span></label>
         <select id="framesize" onchange="setParam('framesize',this.value)"></select>
+      </div>
+      <div class="ctrl">
+        <label for="snapfs"><span>截图分辨率（原始 JPEG）</span></label>
+        <select id="snapfs" onchange="saveSnapFs()"></select>
       </div>
       <div class="ctrl">
         <label for="wb_mode"><span>白平衡模式</span></label>
@@ -392,15 +446,9 @@ select{background:#0f172a;color:var(--tx);border:1px solid var(--bd);border-radi
 </div>
 <script>
 const $=id=>document.getElementById(id);
-const FS_OPTS=[
-  [1,'QQVGA (160x120)'],
-  [5,'240x240'],
-  [6,'QVGA (320x240)'],
-  [8,'CIF (400x296)'],
-  [10,'VGA (640x480)'],
-  [11,'SVGA (800x600)']
-];
-let active=false,afReady=false,timer=null,loading=false,reqAt=0,lastImg=null;
+// 档位列表由 /status 的 fs_opts 下发（[[枚举值,'名称'],...]），不在前端写死枚举值
+let FS_OPTS=[];
+let active=false,afReady=false,timer=null,loading=false,reqAt=0,lastImg=null,snapping=false;
 let rot=0;
 try{
   const saved=Number(localStorage.getItem('pcdash_cam_rot'));
@@ -447,13 +495,31 @@ function setRot(deg){
 
 function fillFramesizes(maxFs,cur){
   const sel=$('framesize');
-  const key=String(maxFs);
+  const key=maxFs+'|'+FS_OPTS.length;
   if(sel.dataset.max!==key){
     const opts=FS_OPTS.filter(([v])=>v<=maxFs);
     sel.innerHTML=opts.map(([v,t])=>`<option value="${v}">${t}</option>`).join('');
     sel.dataset.max=key;
   }
   sel.value=String(cur);
+}
+
+// 截图分辨率下拉框：全部可用档位，默认选最高档，浏览器记忆上次选择
+function fillSnapFs(){
+  const sel=$('snapfs');
+  const key=String(FS_OPTS.length?FS_OPTS[FS_OPTS.length-1][0]:0);
+  if(sel.dataset.max===key) return;
+  const opts=FS_OPTS.filter(([v])=>v>=(FS_OPTS.find(([,t])=>t.startsWith('VGA'))||[0])[0]);
+  sel.innerHTML=opts.map(([v,t])=>`<option value="${v}">${t}</option>`).join('');
+  sel.dataset.max=key;
+  let saved=null;
+  try{saved=localStorage.getItem('pcdash_cam_snapfs');}catch(e){}
+  if(saved&&opts.some(([v])=>String(v)===saved)) sel.value=saved;
+  else if(opts.length) sel.value=String(opts[opts.length-1][0]);
+}
+
+function saveSnapFs(){
+  try{localStorage.setItem('pcdash_cam_snapfs',$('snapfs').value);}catch(e){}
 }
 
 function syncRange(id,valId,v){
@@ -474,7 +540,7 @@ function applyStatus(d){
   $('mHeap').textContent=d.free_heap?`${(d.free_heap/1024).toFixed(1)} KB`:'--';
   $('btnStart').disabled=active;
   $('btnStop').disabled=!active;
-  $('btnSave').disabled=!active||!lastImg;
+  $('btnSave').disabled=!active||snapping;
   const btnAF=$('btnAF');
   if(afReady){
     btnAF.style.display='';
@@ -497,7 +563,9 @@ function applyStatus(d){
   $('aec2').checked=!!d.aec2;
   $('vflip').checked=!!d.vflip;
   $('hmirror').checked=!!d.hmirror;
-  fillFramesizes(d.max_framesize??6,d.framesize??6);
+  if(Array.isArray(d.fs_opts)&&d.fs_opts.length) FS_OPTS=d.fs_opts;
+  fillFramesizes(d.preview_max??d.max_framesize??6,d.framesize??6);
+  fillSnapFs();
   if(active){
     $('viewCanvas').style.display='block';
     $('ph').style.display='none';
@@ -527,7 +595,7 @@ function stopLoop(){
 
 function scheduleNext(ms){
   if(timer) clearTimeout(timer);
-  if(!active||document.hidden) return;
+  if(!active||document.hidden||snapping) return;
   timer=setTimeout(loadFrame,ms);
 }
 
@@ -536,22 +604,31 @@ function loadFrame(){
   if(!active||document.hidden||loading) return;
   loading=true;
   reqAt=performance.now();
-  const img=new Image();
-  img.onload=()=>{
-    loading=false;
-    lastImg=img;
-    drawFrame(img);
-    $('btnSave').disabled=!active;
-    const dt=Math.round(performance.now()-reqAt);
-    $('mLat').textContent=`${dt} ms`;
-    scheduleNext(Number($('fps').value)||250);
-  };
-  img.onerror=()=>{
+  const fail=()=>{
     loading=false;
     $('mLat').textContent='错误';
     if(active) fetchStatus().then(()=>{if(active) scheduleNext(800);});
   };
-  img.src=`/api/camera/capture?t=${Date.now()}`;
+  // 以 blob 方式拉取，便于显示单帧大小（KB）；请求串行，上一帧未完成不会发下一帧
+  fetch(`/api/camera/capture?t=${Date.now()}`,{cache:'no-store'}).then(r=>{
+    if(!r.ok) throw new Error(r.status);
+    return r.blob();
+  }).then(blob=>{
+    const url=URL.createObjectURL(blob);
+    const img=new Image();
+    img.onload=()=>{
+      URL.revokeObjectURL(url);
+      loading=false;
+      lastImg=img;
+      drawFrame(img);
+      if(!snapping) $('btnSave').disabled=!active;
+      const dt=Math.round(performance.now()-reqAt);
+      $('mLat').textContent=`${dt} ms · ${(blob.size/1024).toFixed(0)} KB`;
+      scheduleNext(Number($('fps').value)||250);
+    };
+    img.onerror=()=>{URL.revokeObjectURL(url);fail();};
+    img.src=url;
+  }).catch(fail);
 }
 
 async function startCam(){
@@ -607,20 +684,66 @@ async function triggerAF(){
   }
 }
 
-function saveFrame(){
-  if(!active||!lastImg) return;
-  const cvs=$('viewCanvas');
-  cvs.toBlob(blob=>{
-    if(!blob) return;
-    const url=URL.createObjectURL(blob);
-    const a=document.createElement('a');
-    a.href=url;
-    a.download=`pcdash_cam_${rot}deg_${Date.now()}.jpg`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),1500);
-  },'image/jpeg',0.95);
+function downloadBlob(blob,name){
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url;
+  a.download=name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1500);
+}
+
+// 高清截图：设备端临时切到截图档位抓一帧原始 JPEG；0° 时直接保存原图（不经 canvas 二次编码），
+// 其他角度在浏览器内旋转后以 0.95 画质重新编码
+async function saveFrame(){
+  if(!active||snapping) return;
+  const fs=$('snapfs').value;
+  const fsName=($('snapfs').selectedOptions[0]||{}).textContent||fs;
+  snapping=true;
+  stopLoop();
+  $('btnSave').disabled=true;
+  showMsg(`正在拍摄 ${fsName} 高清截图...`,'');
+  const t0=performance.now();
+  try{
+    const r=await fetch(`/api/camera/snapshot?fs=${encodeURIComponent(fs)}&t=${Date.now()}`,{cache:'no-store'});
+    if(!r.ok){
+      let err='截图失败';
+      try{err=(await r.json()).error||err;}catch(e){}
+      throw new Error(err);
+    }
+    const blob=await r.blob();
+    const dims=r.headers.get('X-Frame-Size')||'';
+    const dt=Math.round(performance.now()-t0);
+    const stamp=Date.now();
+    const tag=dims?`_${dims}`:'';
+    if(rot===0){
+      downloadBlob(blob,`pcdash_cam${tag}_${stamp}.jpg`);
+    }else{
+      const url=URL.createObjectURL(blob);
+      const img=new Image();
+      await new Promise((ok,ng)=>{img.onload=ok;img.onerror=ng;img.src=url;});
+      URL.revokeObjectURL(url);
+      const w=img.naturalWidth,h=img.naturalHeight,swap=(rot===90||rot===270);
+      const cvs=document.createElement('canvas');
+      cvs.width=swap?h:w;cvs.height=swap?w:h;
+      const ctx=cvs.getContext('2d');
+      ctx.translate(cvs.width/2,cvs.height/2);
+      ctx.rotate(rot*Math.PI/180);
+      ctx.drawImage(img,-w/2,-h/2);
+      const out=await new Promise(res=>cvs.toBlob(res,'image/jpeg',0.95));
+      if(!out) throw new Error('旋转编码失败');
+      downloadBlob(out,`pcdash_cam${tag}_${rot}deg_${stamp}.jpg`);
+    }
+    showMsg(`已保存 ${dims||fsName} 截图（${(blob.size/1024).toFixed(0)} KB，耗时 ${dt} ms）`,'ok');
+  }catch(e){
+    showMsg(e.message||'截图请求失败','err');
+  }finally{
+    snapping=false;
+    $('btnSave').disabled=!active;
+    if(active) scheduleNext(100);
+  }
 }
 
 async function setParam(k,v){
@@ -706,7 +829,8 @@ bool camera_server_start_cam(char* errBuf, size_t errBufSize) {
 
     if (hasPsram) {
         s_cur_framesize = FRAMESIZE_VGA;
-        s_max_framesize = FRAMESIZE_SVGA;
+        s_max_framesize = FRAMESIZE_5MP;            // 初始化后按传感器实际能力收窄
+        s_preview_max   = CAM_PREVIEW_MAX_PSRAM;
         s_cur_quality   = 10;
         _init_camera_config(&config, s_cur_framesize, s_cur_quality, true);
         err = esp_camera_init(&config);
@@ -718,6 +842,7 @@ bool camera_server_start_cam(char* errBuf, size_t errBufSize) {
         if (err == ESP_OK) {
             s_cur_framesize = FRAMESIZE_CIF;
             s_max_framesize = FRAMESIZE_CIF;
+            s_preview_max   = FRAMESIZE_CIF;
         } else {
             Serial.printf("[CAM] CIF 初始化失败 (0x%x)，自动降级至 QVGA 重试...\n", (unsigned)err);
             esp_camera_deinit();
@@ -725,6 +850,7 @@ bool camera_server_start_cam(char* errBuf, size_t errBufSize) {
             err = esp_camera_init(&config);
             s_cur_framesize = FRAMESIZE_QVGA;
             s_max_framesize = FRAMESIZE_QVGA;
+            s_preview_max   = FRAMESIZE_QVGA;
         }
     }
 
@@ -746,6 +872,9 @@ bool camera_server_start_cam(char* errBuf, size_t errBufSize) {
         camera_sensor_info_t* info = esp_camera_sensor_get_info(&s->id);
         if (info != NULL && info->name != NULL) {
             strlcpy(s_sensor_name, info->name, sizeof(s_sensor_name));
+            // 截图上限按传感器能力收窄（OV2640=UXGA, OV3660=QXGA, OV5640=5MP）
+            if (hasPsram && info->max_size < s_max_framesize) s_max_framesize = info->max_size;
+            if (s_preview_max > s_max_framesize) s_preview_max = s_max_framesize;
         } else {
             snprintf(s_sensor_name, sizeof(s_sensor_name), "PID_0x%04X", (unsigned)s->id.PID);
         }
@@ -847,7 +976,7 @@ static esp_err_t _index_handler(httpd_req_t* req) {
 }
 
 static esp_err_t _status_handler(httpd_req_t* req) {
-    char json[512];
+    char json[1024];   // 含 fs_opts 档位列表
     _build_status_json(json, sizeof(json), true, s_last_error);
     return _send_json(req, "200 OK", json);
 }
@@ -855,7 +984,7 @@ static esp_err_t _status_handler(httpd_req_t* req) {
 static esp_err_t _start_handler(httpd_req_t* req) {
     char errMsg[128] = "";
     bool ok = camera_server_start_cam(errMsg, sizeof(errMsg));
-    char json[512];
+    char json[1024];   // 含 fs_opts 档位列表
     _build_status_json(json, sizeof(json), ok, ok ? "" : errMsg);
     if (ok) {
         return _send_json(req, "200 OK", json);
@@ -867,7 +996,7 @@ static esp_err_t _start_handler(httpd_req_t* req) {
 
 static esp_err_t _stop_handler(httpd_req_t* req) {
     camera_server_stop_cam("网页手动关闭");
-    char json[512];
+    char json[1024];   // 含 fs_opts 档位列表
     _build_status_json(json, sizeof(json), true, "");
     return _send_json(req, "200 OK", json);
 }
@@ -954,6 +1083,84 @@ static esp_err_t _capture_handler(httpd_req_t* req) {
     return res;
 }
 
+// 高清截图：临时切到指定档位 → 丢弃过渡帧 → 抓一帧原始 JPEG 返回 → 恢复预览档位
+// GET /api/camera/snapshot?fs=<framesize 枚举值>
+static esp_err_t _snapshot_handler(httpd_req_t* req) {
+    if (!s_cam_active) {
+        return _send_json(req, "409 Conflict",
+                          "{\"ok\":false,\"error\":\"摄像头未开启\"}");
+    }
+
+    char query[64] = "";
+    char valStr[16] = "";
+    int fs = (int)s_max_framesize;
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
+        httpd_query_key_value(query, "fs", valStr, sizeof(valStr)) == ESP_OK) {
+        fs = atoi(valStr);
+    }
+    if (!_is_supported_framesize(fs) || fs > (int)s_max_framesize) {
+        return _send_json(req, "400 Bad Request",
+                          "{\"ok\":false,\"error\":\"不支持或超出上限的截图分辨率\"}");
+    }
+
+    _ensure_mutex();
+    if (s_cam_mutex == NULL || xSemaphoreTake(s_cam_mutex, pdMS_TO_TICKS(3000)) != pdTRUE) {
+        return _send_json(req, "503 Service Unavailable",
+                          "{\"ok\":false,\"error\":\"摄像头正忙\"}");
+    }
+    sensor_t* s = esp_camera_sensor_get();
+    if (!s_cam_active || s == NULL || s->set_framesize == NULL) {
+        xSemaphoreGive(s_cam_mutex);
+        return _send_json(req, "409 Conflict",
+                          "{\"ok\":false,\"error\":\"摄像头已关闭\"}");
+    }
+
+    const unsigned long t0 = millis();
+    const framesize_t previewFs = s_cur_framesize;
+    const bool needSwitch = (fs != (int)previewFs);
+    if (needSwitch && s->set_framesize(s, (framesize_t)fs) != 0) {
+        xSemaphoreGive(s_cam_mutex);
+        return _send_json(req, "500 Internal Server Error",
+                          "{\"ok\":false,\"error\":\"切换截图分辨率失败\"}");
+    }
+    // 丢弃双缓冲中残留的旧分辨率帧，并给 AE/AWB 一点收敛时间
+    if (needSwitch) {
+        for (int i = 0; i < 3; i++) {
+            camera_fb_t* d = esp_camera_fb_get();
+            if (d != NULL) esp_camera_fb_return(d);
+        }
+    }
+
+    camera_fb_t* fb = esp_camera_fb_get();
+    esp_err_t res = ESP_FAIL;
+    if (fb == NULL) {
+        _send_json(req, "500 Internal Server Error",
+                   "{\"ok\":false,\"error\":\"获取截图帧失败（可尝试降低分辨率或调大 JPEG 画质数值）\"}");
+    } else {
+        char hdr[24];
+        snprintf(hdr, sizeof(hdr), "%ux%u", (unsigned)fb->width, (unsigned)fb->height);
+        httpd_resp_set_type(req, "image/jpeg");
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+        httpd_resp_set_hdr(req, "X-Frame-Size", hdr);
+        res = httpd_resp_send(req, (const char*)fb->buf, fb->len);
+        Serial.printf("[CAM] 高清截图 %s %s, %u KB, 耗时 %lums\n", _framesize_name((framesize_t)fs), hdr,
+                      (unsigned)(fb->len / 1024), millis() - t0);
+        esp_camera_fb_return(fb);
+    }
+
+    // 恢复预览分辨率，并丢弃过渡帧，避免下一次预览拿到大尺寸旧帧
+    if (needSwitch) {
+        s->set_framesize(s, previewFs);
+        for (int i = 0; i < 2; i++) {
+            camera_fb_t* d = esp_camera_fb_get();
+            if (d != NULL) esp_camera_fb_return(d);
+        }
+    }
+    s_last_active_ms = millis();
+    xSemaphoreGive(s_cam_mutex);
+    return (fb == NULL) ? ESP_OK : res;
+}
+
 static esp_err_t _control_handler(httpd_req_t* req) {
     char query[128] = "";
     char var[24] = "";
@@ -973,9 +1180,9 @@ static esp_err_t _control_handler(httpd_req_t* req) {
             return _send_json(req, "400 Bad Request",
                               "{\"ok\":false,\"error\":\"不支持的分辨率档位\"}");
         }
-        if (val > (int)s_max_framesize) {
+        if (val > (int)s_preview_max) {
             return _send_json(req, "400 Bad Request",
-                              "{\"ok\":false,\"error\":\"超出当前内存模式允许的分辨率上限\"}");
+                              "{\"ok\":false,\"error\":\"超出预览分辨率上限，更高分辨率请使用「高清截图」\"}");
         }
     } else if (strcmp(var, "quality") == 0) {
         if (val < 6)  val = 6;
@@ -1068,7 +1275,7 @@ static esp_err_t _control_handler(httpd_req_t* req) {
     s_last_active_ms = millis();
     xSemaphoreGive(s_cam_mutex);
 
-    char json[512];
+    char json[1024];   // 含 fs_opts 档位列表
     _build_status_json(json, sizeof(json), ret == 0, ret == 0 ? "" : errMsg);
     return _send_json(req, ret == 0 ? "200 OK" : "500 Internal Server Error", json);
 }
@@ -1109,6 +1316,7 @@ void camera_server_start_httpd(void) {
     _register_uri("/api/camera/af",      HTTP_POST, _af_handler);
     _register_uri("/api/camera/capture", HTTP_GET,  _capture_handler);
     _register_uri("/api/camera/control", HTTP_GET,  _control_handler);
+    _register_uri("/api/camera/snapshot", HTTP_GET, _snapshot_handler);   // 高清截图
     _register_uri("/screenshot.bmp",     HTTP_GET,  screenshot_http_handler);   // 屏幕截图
 
     Serial.printf("[CAM] Web 控制页已就绪: http://%s/ (按需待机，未开启摄像头)\n",
