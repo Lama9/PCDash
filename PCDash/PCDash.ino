@@ -17,6 +17,7 @@
 #include "camera_server.h"
 #include "web_server.h"
 #include "net_manager.h"
+#include "pc_discovery.h"   // DiscPC 类型须在 Arduino 自动生成的函数原型之前可见
 #include "screenshot.h"
 #include "ui/ui.h"
 #include "drivers/lv_port_disp.h"
@@ -67,6 +68,8 @@ extern void wifi_poll(void);
 extern void wifi_startPollTasks(void);
 extern void net_begin(void);
 extern void net_poll(void);
+extern void disc_begin(void);   // pc_discovery.ino：局域网 PC 自动发现
+extern void disc_poll(void);
 
 // serial_recv.ino 提供
 extern void serial_receive(void);
@@ -137,6 +140,7 @@ void setup() {
 
     // WiFi / NTP
     net_begin();             // 加载主机名（须在 WiFi 连接前设置）
+  disc_begin();            // 读取 PC 自动发现开关
     wifi_init();
     wifi_startPollTasks();   // 为每台 PC 启动独立 Poll Task（Core0）
     web_server_poll();       // 若已连上 WiFi，启动网页服务（含按需摄像头，默认不开启摄像头）
@@ -162,6 +166,7 @@ void loop() {
     serial_receive();
     wifi_poll();
     net_poll();
+  disc_poll();
     web_server_poll();
     camera_server_poll();
     datahub_checkTimeout();

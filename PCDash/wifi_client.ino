@@ -1,5 +1,6 @@
 // wifi_client.ino — WiFi 连接、HTTP 轮询多 PC
 #include "camera_server.h"
+#include "pc_discovery.h"
 
 extern CCStatus ccStatus;
 extern AppState app;
@@ -214,6 +215,21 @@ void wifi_handleCommand(const String &cmd) {
     Serial.flush();
   }
   // HOSTNAME:name — 设置主机名（mDNS http://name.local）
+  // DISCOVER:1/0 — 开关局域网 PC 自动发现（mDNS）；DISCOVER / DISCOVER:NOW — 立即搜索一次
+  else if (cmd.equalsIgnoreCase("DISCOVER") || (cmd.length() > 9 && cmd.substring(0, 9).equalsIgnoreCase("DISCOVER:"))) {
+    String v = cmd.length() > 9 ? cmd.substring(9) : String("NOW");
+    if (v.equalsIgnoreCase("NOW")) {
+      disc_requestNow();
+      Serial.printf("[CMD] DISCOVER: 开始搜索（自动发现%s，%s）\n", disc_enabled() ? "已开启" : "已关闭",
+                    disc_enabled() ? "结果会合并进 PC 列表" : "仅打印结果");
+    } else if (v == "1" || v.equalsIgnoreCase("ON") || v == "0" || v.equalsIgnoreCase("OFF")) {
+      disc_setEnabled(v == "1" || v.equalsIgnoreCase("ON"));
+      Serial.printf("[CMD] DISCOVER OK: 自动发现%s\n", disc_enabled() ? "已开启" : "已关闭");
+    } else {
+      Serial.println("[CMD] DISCOVER 格式: DISCOVER:1 / DISCOVER:0 / DISCOVER:NOW");
+    }
+    Serial.flush();
+  }
   else if (cmd.length() >= 9 && cmd.substring(0, 9).equalsIgnoreCase("HOSTNAME:")) {
     String h = cmd.substring(9);
     h.trim();
@@ -299,6 +315,7 @@ void wifi_handleCommand(const String &cmd) {
                     ns.mode == NET_CONNECTED ? "已连接" : ns.mode == NET_PORTAL ? "配网热点" : "连接中", ns.hostname);
       if (ns.apActive) Serial.printf("  配网热点: %s  http://%s/  已连接 %d 台\n", ns.apSsid, ns.apIp, ns.apClients);
     }
+      Serial.printf("  PC 自动发现: %s  上次搜索: %ld 秒前%s\n", disc_enabled() ? "开启" : "关闭", (long)disc_lastAgo(), disc_busy() ? "（搜索中）" : "");
     Serial.printf("  HTTP连续失败: %lu\n", httpFailCount);
 
     // NTP
@@ -648,6 +665,8 @@ void wifi_handleCommand(const String &cmd) {
     Serial.println("  TIMECFG:tz|ntp1|ntp2     - 设置 POSIX 时区与 NTP 服务器 (如 TIMECFG:CST-8|ntp.aliyun.com|cn.pool.ntp.org)");
     Serial.println("  TIMESYNC                 - 立即重新同步 NTP 时间");
     Serial.println("  STATUS                   - 打印系统全量运行状态与诊断信息");
+    Serial.println("  DISCOVER:1/0             - 开关局域网 PC 自动发现 (mDNS _pcdash._tcp，默认关)");
+    Serial.println("  DISCOVER[:NOW]           - 立即搜索一次局域网 PC");
     Serial.println("  PREV / PAGE:PREV         - 翻到上一页（上一台设备）");
     Serial.println("  NEXT / PAGE:NEXT         - 翻到下一页（下一台设备）");
     Serial.println("  SELECT:n                 - 直接切换到槽位 n 的设备（需在线）");

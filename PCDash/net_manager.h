@@ -28,6 +28,7 @@ void        net_getStatus(NetStatus& s);
 const char* net_hostname(void);
 bool        net_isPortal(void);          // 配网热点是否开启
 bool        net_isUp(void);              // STA 已连接或热点已开启（网页服务可用）
+bool        net_mdnsReady(void);         // mDNS 已启动且 STA 已连接
 
 // 以下由网页 / 串口调用：只登记请求，loop 中执行
 void net_requestWifi(const char* ssid, const char* pass);   // 保存并连接

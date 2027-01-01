@@ -12,6 +12,9 @@ wifi:
   host: 0.0.0.0
   port: 8266
 
+mdns:
+  enabled: true           # 广播 _pcdash._tcp 服务，供 ESP 端自动发现局域网 PC（需 pip install zeroconf）
+
 gpu:
   enabled: true
   device_index: 0         # 第几块 GPU

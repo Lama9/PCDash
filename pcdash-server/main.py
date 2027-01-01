@@ -23,6 +23,7 @@ from collector.lunar_info import get_lunar
 from collector.cc_info import CCInfoCollector
 from transport.http_server import start_server, update_data, set_background, get_bg_hash, set_cc_info
 from transport.serial_sender import SerialSender
+from transport import mdns_announce
 
 # 日志配置
 logging.basicConfig(
@@ -163,6 +164,10 @@ def _start_services(cfg: dict) -> SerialSender:
         port = cfg["wifi"].get("port", 8266)
         start_server(host, port)
 
+        # mDNS 广播 _pcdash._tcp，供 ESP 端自动发现（ESP 侧开关默认关闭）
+        if cfg.get('mdns', {}).get('enabled', True):
+            mdns_announce.start(cfg.get('device_name') or socket.gethostname(), port)
+
     # 背景图加载（服务启动后立即加载，使 /api/background 可用）
     _load_background(cfg)
 
@@ -187,6 +192,7 @@ def _start_services(cfg: dict) -> SerialSender:
 def _cleanup(serial_sender: SerialSender):
     """清理资源"""
     _stop_event.set()
+    mdns_announce.stop()
     serial_sender.close()
     shutdown_gpu()
     logger.info("PCDash 已退出")

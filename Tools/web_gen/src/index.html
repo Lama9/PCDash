@@ -190,6 +190,10 @@ input[type=range]{padding:0;accent-color:var(--pri)}
       <div id="pcRows"></div>
       <div class="row"><button id="pcAdd" data-i="t_add"></button><span class="sp" style="flex:1"></span><button class="pri" id="pcSave" data-i="save"></button></div>
       <div class="msg" id="pcMsg"></div>
+      <label class="tg mt"><span data-i="t_mdisc"></span><input id="mdisc" type="checkbox"></label>
+      <div class="note" data-i="t_mdisc_desc"></div>
+      <div class="row"><button id="discBtn" data-i="t_disc_now"></button><span class="note" id="discInfo" style="margin:0"></span></div>
+      <div id="discList"></div>
     </div>
     <div class="card">
       <h3 data-i="t_time"></h3>
@@ -262,6 +266,7 @@ const L = {
     t_devtime: "设备时间", t_lastsync: "上次同步", t_ago: "{s} 前", notsynced: "未同步", custom: "自定义…", t_syncing: "已请求同步，几秒后刷新",
     t_disp: "显示", t_autoscroll: "多台 PC 自动轮换", t_scrollsec: "轮换间隔（秒）",
     t_dev: "设备名", t_host: "主机名（小写字母、数字、连字符）", t_hostnote: "局域网访问地址：http://{h}.local（mDNS 立即生效，路由器中的名称重启后更新）", t_badhost: "主机名无效",
+    t_mdisc: "自动发现局域网 PC（mDNS）", t_mdisc_desc: "开启后每 2 分钟搜索一次运行 pcdash-server 的 PC：新 PC 自动加入空槽位，PC 换了 IP 会自动更新。列表满后不再添加。", t_disc_now: "立即搜索", t_disc_busy: "搜索中…", t_disc_last: "上次搜索 {s}，发现 {n} 台", t_disc_in: "已在列表", t_disc_add: "填入", t_disc_added: "已填入，点保存生效", t_disc_full: "列表已满",
     t_audio: "声光提示", t_hwmode: "硬件模式", t_audio_en: "声音提示", t_volume: "音量（0~30）", t_voicepack: "趣味语音包（关闭为极简提示音）",
     t_voicecnt: "语音条数：成功 / 工作 / 告警",
     hw: ["", "1 · 无声（三色 LED）", "2 · 蜂鸣器 + 三色 LED", "3 · I2S 功放 + 三色 LED（占用摄像头引脚）", "4 · I2S 功放 + WS2812 灯", "5 · 串口 MP3 模块 + 三色 LED"],
@@ -310,6 +315,7 @@ const L = {
     t_devtime: "Device time", t_lastsync: "Last sync", t_ago: "{s} ago", notsynced: "Not synced", custom: "Custom…", t_syncing: "Sync requested, refreshing shortly",
     t_disp: "Display", t_autoscroll: "Auto-rotate between PCs", t_scrollsec: "Rotate interval (s)",
     t_dev: "Device name", t_host: "Hostname (a-z, 0-9, hyphen)", t_hostnote: "LAN address: http://{h}.local (mDNS applies now; router name updates after reboot)", t_badhost: "Invalid hostname",
+    t_mdisc: "Auto-discover PCs on LAN (mDNS)", t_mdisc_desc: "Searches every 2 minutes for PCs running pcdash-server: new PCs fill free slots and IP changes are followed. Nothing is added once the list is full.", t_disc_now: "Search now", t_disc_busy: "Searching…", t_disc_last: "Last search {s}, found {n}", t_disc_in: "In list", t_disc_add: "Fill in", t_disc_added: "Filled in, click Save to apply", t_disc_full: "List is full",
     t_audio: "Sound & light", t_hwmode: "Hardware mode", t_audio_en: "Sound alerts", t_volume: "Volume (0-30)", t_voicepack: "Fun voice pack (off = minimal beeps)",
     t_voicecnt: "Voice counts: done / busy / alarm",
     hw: ["", "1 · Silent (RGB LED)", "2 · Buzzer + RGB LED", "3 · I2S amp + RGB LED (uses camera pin)", "4 · I2S amp + WS2812", "5 · UART MP3 + RGB LED"],
@@ -758,10 +764,12 @@ async function loadSettings(full) {
   try { d = await api("/api/settings"); setConn(true); } catch (e) { setConn(false); return; }
   setCfg = d; maxPc = d.maxPc; defPort = d.defPort;
   renderTimeKv(d);
-  if (!full) return;
+  if (!full) { renderDisc(d); return; }
   $("pcRows").innerHTML = "";
   d.pcs.forEach(p => pcRow(p.ip, p.port));
   updPcAdd();
+  $("mdisc").checked = d.mdisc;
+  renderDisc(d);
   buildTz(d.tz);
   $("ntp1").value = d.ntp1; $("ntp2").value = d.ntp2;
   $("autoScroll").checked = d.autoScroll; $("scrollSec").value = d.scrollSec;
@@ -772,6 +780,27 @@ async function loadSettings(full) {
   $("voicePack").checked = d.voicePack;
   ["vc0", "vc1", "vc2"].forEach((id, i) => { $(id).value = d.voiceCnt[i]; $(id).max = d.voiceMax; });
 }
+/* 局域网自动发现结果：已在列表的标注，未加入的可一键填入上方表单（需再点保存） */
+function renderDisc(d) {
+  $("discInfo").textContent = d.discBusy ? t("t_disc_busy") : d.discAgo >= 0 ? t("t_disc_last", { s: t("t_ago", { s: fmtDur(d.discAgo) }), n: d.disc.length }) : "";
+  const inList = ip => [...$("pcRows").querySelectorAll(".pip")].some(e => e.value.trim() === ip);
+  $("discList").innerHTML = "";
+  d.disc.forEach(p => {
+    const row = document.createElement("div");
+    row.className = "row";
+    const has = inList(p.ip);
+    row.innerHTML = `<span style="flex:1">${esc(p.id)}</span><span class="num" style="flex:1">${esc(p.ip)}:${p.port}</span>` +
+      (has ? `<span class="note" style="margin:0">${t("t_disc_in")}</span>` : `<button>${t("t_disc_add")}</button>`);
+    const b = row.querySelector("button");
+    if (b) b.onclick = () => { if ($("pcRows").children.length < maxPc) { pcRow(p.ip, p.port); renderDisc(d); msg("pcMsg", t("t_disc_added"), "ok"); } else msg("pcMsg", t("t_disc_full"), "err"); };
+    $("discList").append(row);
+  });
+}
+$("mdisc").onchange = () => saveSet({ mdisc: $("mdisc").checked }, "pcMsg");
+$("discBtn").onclick = async () => {
+  try { await post("/api/discover"); $("discInfo").textContent = t("t_disc_busy"); setTimeout(() => loadSettings($("mdisc").checked), 4500); }
+  catch (e) { msg("pcMsg", e.message || t("failed"), "err"); }
+};
 /* 保存后稍等设备在 loop 中执行完命令，再重新读取 */
 async function saveSet(obj, msgId) {
   try { await post("/api/settings", obj); msg(msgId, t("saved"), "ok"); setTimeout(() => loadSettings(true), 700); }
@@ -851,6 +880,7 @@ function applyLang() {
     const hv = $("hwMode").value; fillHw(); $("hwMode").value = hv;
     $("hostNote").textContent = t("t_hostnote", { h: setCfg.hostname });
     renderTimeKv(setCfg);
+    renderDisc(setCfg);
   }
 }
 $("lang").onclick = () => { lang = lang === "zh" ? "en" : "zh"; localStorage.setItem("pcdash_lang", lang); applyLang(); if (curPage === "sys") loadInfo(); };

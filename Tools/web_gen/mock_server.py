@@ -36,11 +36,17 @@ CAM = {"active": False, "framesize": 8, "quality": 10, "brightness": 0, "contras
 SETTINGS = {"pcs": [{"ip": "192.168.11.66", "port": 18266}, {"ip": "192.168.11.69", "port": 18266}], "maxPc": 3,
             "defPort": 18266, "autoScroll": False, "scrollSec": 3, "hwMode": 5, "audio": True, "volume": 25,
             "voicePack": True, "voiceCnt": [8, 8, 8], "voiceMax": 99, "hostname": "pcdash", "tz": "CST-8",
-            "ntp1": "ntp.aliyun.com", "ntp2": "cn.pool.ntp.org", "lastSync": time.time() - 120}
+            "ntp1": "ntp.aliyun.com", "ntp2": "cn.pool.ntp.org", "lastSync": time.time() - 120,
+            "mdisc": False, "discLast": 0}
+# 模拟 mDNS 搜索结果
+DISC = [{"id": "Lama-inc", "ip": "192.168.11.66", "port": 18266}, {"id": "Studio", "ip": "192.168.11.69", "port": 18266},
+        {"id": "NewPC", "ip": "192.168.11.80", "port": 18266}]
 
 
 def settings_json():
-    d = {k: v for k, v in SETTINGS.items() if k != "lastSync"}
+    d = {k: v for k, v in SETTINGS.items() if k not in ("lastSync", "discLast")}
+    last = SETTINGS["discLast"]
+    d.update(discBusy=bool(last) and time.time() - last < 3, discAgo=int(time.time() - last) if last else -1, disc=DISC if last else [])
     d.update(timeValid=True, time=time.strftime("%Y-%m-%d %H:%M:%S"), lastSyncAgo=int(time.time() - SETTINGS["lastSync"]))
     return d
 
@@ -185,6 +191,9 @@ class H(BaseHTTPRequestHandler):
         if p in ("/api/wifi", "/api/forget", "/api/portal"):
             n = int(self.headers.get("Content-Length") or 0)
             print("[MOCK]", p, self.rfile.read(n).decode() if n else "")
+            return self.send(200, {"ok": True})
+        if p == "/api/discover":
+            SETTINGS["discLast"] = time.time()
             return self.send(200, {"ok": True})
         if p == "/api/pc/select":
             # 模拟设备：仅允许切到在线的槽位

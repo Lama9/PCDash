@@ -54,6 +54,9 @@ static bool net_validHostname(const char* h) {
 
 const char* net_hostname() { return s_hostname; }
 
+// mDNS 已启动且 STA 已连接（PC 自动发现据此决定能否查询）
+bool net_mdnsReady() { return s_mdnsStarted && WiFi.status() == WL_CONNECTED; }
+
 static void net_startMdns() {
   if (MDNS.begin(s_hostname)) {
     MDNS.addService("http", "tcp", 80);

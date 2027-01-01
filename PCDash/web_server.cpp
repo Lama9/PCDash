@@ -17,6 +17,7 @@
 #include "camera_server.h"
 #include "screenshot.h"
 #include "net_manager.h"
+#include "pc_discovery.h"
 #include "src/web/web_assets.h"
 
 extern MonitorData pcData[MAX_PC_COUNT];
@@ -237,6 +238,19 @@ static esp_err_t _settings_get_handler(httpd_req_t* req) {
           app.mp3VoicePack ? "true" : "false");
     j.add(",\"voiceCnt\":[%u,%u,%u],\"voiceMax\":%d", app.voiceCntSuccess, app.voiceCntBusy,
           app.voiceCntAlarm, MP3_VOICE_MAX_COUNT);
+    // PC 自动发现：开关 + 最近一次搜索结果
+    j.add(",\"mdisc\":%s,\"discBusy\":%s,\"discAgo\":%ld,\"disc\":[", disc_enabled() ? "true" : "false",
+          disc_busy() ? "true" : "false", (long)disc_lastAgo());
+    {
+        DiscPC f[DISC_MAX];
+        const int n = disc_snapshot(f, DISC_MAX);
+        for (int i = 0; i < n; i++) {
+            j.add("%s{\"id\":", i ? "," : ""); j.str(f[i].id);
+            j.add(",\"ip\":"); j.str(f[i].ip);
+            j.add(",\"port\":%u}", (unsigned)f[i].port);
+        }
+    }
+    j.add("]");
     j.add(",\"hostname\":"); j.str(net_hostname());
     j.add(",\"tz\":");       j.str(ntp_tz());
     j.add(",\"ntp1\":");     j.str(ntp_server1());
@@ -308,6 +322,8 @@ static esp_err_t _settings_post_handler(httpd_req_t* req) {
         if (a != app.voiceCntSuccess || b != app.voiceCntBusy || c != app.voiceCntAlarm)
             q(String("VOICECOUNT:") + a + "," + b + "," + c);
     }
+    if (doc["mdisc"].is<bool>() && doc["mdisc"].as<bool>() != disc_enabled())
+        q(String("DISCOVER:") + (doc["mdisc"].as<bool>() ? "1" : "0"));
     if (doc["hostname"].is<const char*>() && strcmp(doc["hostname"].as<const char*>(), net_hostname()) != 0)
         q(String("HOSTNAME:") + doc["hostname"].as<const char*>());
     if (doc["tz"].is<const char*>()) {
@@ -401,6 +417,11 @@ static esp_err_t _pc_select_handler(httpd_req_t* req) {
     return web_send_json(req, _queue_cmd("SELECT:" + String(slot)) ? "200 OK" : "503 Service Unavailable", "{\"ok\":true}");
 }
 
+// POST /api/discover：立即搜索一次局域网 PC（开关关闭时只刷新结果、不改列表）
+static esp_err_t _discover_handler(httpd_req_t* req) {
+    return web_send_json(req, _queue_cmd("DISCOVER:NOW") ? "200 OK" : "503 Service Unavailable", "{\"ok\":true}");
+}
+
 static esp_err_t _timesync_handler(httpd_req_t* req) {
     return web_send_json(req, _queue_cmd("TIMESYNC") ? "200 OK" : "503 Service Unavailable", "{\"ok\":true}");
 }
@@ -436,6 +457,7 @@ static void _start(void) {
     web_server_register("/api/settings",   HTTP_POST, _settings_post_handler);
     web_server_register("/api/time/sync",  HTTP_POST, _timesync_handler);
     web_server_register("/api/pc/select",  HTTP_POST, _pc_select_handler);
+    web_server_register("/api/discover",   HTTP_POST, _discover_handler);
     web_server_register("/api/scan",       HTTP_GET,  _scan_handler);
     web_server_register("/api/wifi",       HTTP_POST, _wifi_handler);
     web_server_register("/api/forget",     HTTP_POST, _forget_handler);
