@@ -24,6 +24,7 @@ from collector.cc_info import CCInfoCollector
 from transport.http_server import start_server, update_data, set_background, get_bg_hash, set_cc_info
 from transport.serial_sender import SerialSender
 from transport import mdns_announce
+from version import __version__
 
 # 日志配置
 logging.basicConfig(
@@ -219,7 +220,7 @@ def _run_with_tray(cfg: dict):
             port = cfg["wifi"].get("port", 8266)
             http_str = f"运行中 (:{port})"
         serial_str = serial_sender.port_name if serial_sender.connected else "未连接"
-        return {"http": http_str, "serial": serial_str}
+        return {"http": http_str, "serial": serial_str, "version": __version__}
 
     def _on_quit():
         _cleanup(serial_sender)
@@ -238,7 +239,7 @@ def _run_with_tray(cfg: dict):
 
 def main():
     logger.info("=" * 40)
-    logger.info("PCDash Monitor Service 启动")
+    logger.info("PCDash Monitor Service v%s 启动", __version__)
     logger.info("=" * 40)
 
     now_local = datetime.now().astimezone()

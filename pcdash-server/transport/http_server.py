@@ -5,6 +5,7 @@ import threading
 import logging
 import psutil
 from flask import Flask, jsonify, Response, request
+from version import __version__
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +114,9 @@ def api_status():
     # alarm/error 额外限制 12 分钟，防止权限弹窗未响应时永久卡红灯
     with _lock:
         data = dict(_latest_data)
+    if not data:
+        # 启动后首轮采集未完成（天气定位等可能耗时数秒）：返回 503，ESP 按失败处理，避免登记出无 id 的设备
+        return jsonify({"status": "starting", "srv_ver": __version__}), 503
     data["cc"] = _cc_build(time.time())
     return jsonify(data)
 
@@ -129,7 +133,7 @@ def api_background():
 
 @_app.route("/api/ping")
 def api_ping():
-    return jsonify({"status": "ok"})
+    return jsonify({"status": "ok", "ver": __version__})
 
 
 @_app.route("/api/cc-status", methods=["POST"])

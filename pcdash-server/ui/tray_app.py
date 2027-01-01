@@ -39,6 +39,10 @@ class TrayApp:
         if self._get_status:
             status = self._get_status()
             items.append(pystray.MenuItem(
+                f"版本: v{status.get('version', '?')}",
+                action=None, enabled=False
+            ))
+            items.append(pystray.MenuItem(
                 f"HTTP: {status.get('http', '?')}",
                 action=None, enabled=False
             ))

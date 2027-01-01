@@ -58,6 +58,8 @@ int serial_parseJSON(const char* json, byte source, const char* sourceIP) {
     return -1;
   }
 
+  // WiFi 来源缺少 id：服务端刚启动、首轮采集未完成时的空数据，丢弃，避免登记出 "Unknown" 幽灵设备
+  if (source == 1 && !(doc["id"].is<const char*>() && doc["id"].as<const char*>()[0])) return -1;
   const char* id = doc["id"] | "Unknown";
 
   // JSON 解析完成后才加锁，减少锁持有时间
