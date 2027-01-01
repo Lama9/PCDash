@@ -388,6 +388,19 @@ static esp_err_t _not_found_handler(httpd_req_t* req, httpd_err_code_t err) {
     return ESP_FAIL;
 }
 
+// POST /api/pc/select {"slot":n}：网页点选数据源行，切换当前显示设备（实际切换在 loop() 中执行）
+static esp_err_t _pc_select_handler(httpd_req_t* req) {
+    char body[64];
+    JsonDocument doc;
+    if (_read_body(req, body, sizeof(body)) < 0 || deserializeJson(doc, body) || !doc["slot"].is<int>())
+        return web_send_json(req, "400 Bad Request", "{\"ok\":false,\"error\":\"body\"}");
+    const int slot = doc["slot"];
+    // 预检：序号越界或离线直接拒绝（loop 中执行时还会加锁复核）
+    if (slot < 0 || slot >= app.pcCount || !pcData[slot].connected)
+        return web_send_json(req, "409 Conflict", "{\"ok\":false,\"error\":\"offline\"}");
+    return web_send_json(req, _queue_cmd("SELECT:" + String(slot)) ? "200 OK" : "503 Service Unavailable", "{\"ok\":true}");
+}
+
 static esp_err_t _timesync_handler(httpd_req_t* req) {
     return web_send_json(req, _queue_cmd("TIMESYNC") ? "200 OK" : "503 Service Unavailable", "{\"ok\":true}");
 }
@@ -422,6 +435,7 @@ static void _start(void) {
     web_server_register("/api/settings",   HTTP_GET,  _settings_get_handler);
     web_server_register("/api/settings",   HTTP_POST, _settings_post_handler);
     web_server_register("/api/time/sync",  HTTP_POST, _timesync_handler);
+    web_server_register("/api/pc/select",  HTTP_POST, _pc_select_handler);
     web_server_register("/api/scan",       HTTP_GET,  _scan_handler);
     web_server_register("/api/wifi",       HTTP_POST, _wifi_handler);
     web_server_register("/api/forget",     HTTP_POST, _forget_handler);

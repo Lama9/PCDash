@@ -5,6 +5,7 @@ extern CCStatus ccStatus;
 extern AppState app;
 extern void datahub_prevPC();
 extern void datahub_nextPC();
+extern bool datahub_selectPC(int idx);
 extern void settings_save();
 extern void settings_saveAudioEnabled(bool en);
 extern void settings_saveVoicePack(bool enable);
@@ -382,6 +383,17 @@ void wifi_handleCommand(const String &cmd) {
     }
     Serial.flush();
   }
+  // SELECT:n — 直接切换到槽位 n 的 PC（网页数据源表点选）
+  else if (cmd.length() > 7 && cmd.substring(0, 7).equalsIgnoreCase("SELECT:")) {
+    const int idx = cmd.substring(7).toInt();
+    if (datahub_selectPC(idx)) {
+      app.lastManualSwitch = millis();   // 与手动滑动一致：重置自动轮换计时
+      Serial.printf("[CMD] SELECT OK: 当前显示 PC%d (%s)\n", app.currentPC, pcData[app.currentPC].id);
+    } else {
+      Serial.printf("[CMD] SELECT 失败: 槽位 %d 无效或离线\n", idx);
+    }
+    Serial.flush();
+  }
   // AUTOSCROLL:1/0/ON/OFF — 开启/关闭设备自动轮换
   else if (cmd.length() >= 11 && cmd.substring(0, 11).equalsIgnoreCase("AUTOSCROLL:")) {
     String val = cmd.substring(11);
@@ -638,6 +650,7 @@ void wifi_handleCommand(const String &cmd) {
     Serial.println("  STATUS                   - 打印系统全量运行状态与诊断信息");
     Serial.println("  PREV / PAGE:PREV         - 翻到上一页（上一台设备）");
     Serial.println("  NEXT / PAGE:NEXT         - 翻到下一页（下一台设备）");
+    Serial.println("  SELECT:n                 - 直接切换到槽位 n 的设备（需在线）");
     Serial.println("  AUTOSCROLL:1/0           - 开启/关闭设备自动轮换 (支持 ON/OFF，写入 EEPROM)");
     Serial.println("  SCROLLTIME:sec           - 设置自动轮换时间间隔 (秒，默认 3，范围 1-3600，写入 EEPROM)");
     Serial.println("  MODE:1~5                 - 设置硬件模式 (1:无声, 2:蜂鸣器, 3:I2S+3色灯, 4:I2S+单线灯, 5:串口MP3)");

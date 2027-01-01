@@ -49,6 +49,8 @@ table{width:100%;border-collapse:collapse;font-size:14px}
 th{color:var(--sub);font-weight:600;text-align:left;padding:6px 8px;border-bottom:1px solid var(--border)}
 td{padding:6px 8px;border-bottom:1px solid var(--border)}
 tr.cur td{background:#18242F}
+/* 数据源表：在线行可点选切换，离线行置灰 */
+tr.pick{cursor:pointer}tr.pick:hover td{background:#1C2A36}tr.off td{opacity:.5}
 .list{max-height:220px;overflow:auto;margin-top:8px;border:1px solid var(--border);border-radius:8px}
 .list div{padding:7px 10px;cursor:pointer;display:flex;justify-content:space-between;border-bottom:1px solid var(--border)}
 .list div:hover{background:#1C2530}
@@ -269,7 +271,7 @@ const L = {
     k_room: "室内", k_weather: "天气", k_wind: "风", k_time: "设备时间", k_lunar: "农历",
     src_wifi: "WiFi", src_usb: "USB", src_none: "无", online: "在线", offline: "离线", cur: "当前",
     pc_slot: "槽位", pc_name: "名称", pc_src: "来源", pc_state: "状态", pc_age: "更新",
-    nopc: "暂无数据源",
+    nopc: "暂无数据源", pc_pick: "点击切换到此设备",
     cc_off: "未运行", cc_none: "暂无会话", cc_name: "会话", cc_state: "状态", cc_act: "动作", cc_mdl: "模型", cc_ctx: "上下文",
     q5h: "5 小时额度", q7d: "7 天额度", reset_in: "后重置",
     st_alarm: "告警", st_error: "错误", st_busy: "工作中", st_thinking: "思考中", st_success: "完成", st_off: "离线", st_unknown: "未知",
@@ -317,7 +319,7 @@ const L = {
     k_room: "Room", k_weather: "Weather", k_wind: "Wind", k_time: "Device time", k_lunar: "Lunar",
     src_wifi: "WiFi", src_usb: "USB", src_none: "None", online: "Online", offline: "Offline", cur: "Current",
     pc_slot: "Slot", pc_name: "Name", pc_src: "Source", pc_state: "State", pc_age: "Updated",
-    nopc: "No data source yet",
+    nopc: "No data source yet", pc_pick: "Click to show this PC",
     cc_off: "Not running", cc_none: "No sessions", cc_name: "Session", cc_state: "State", cc_act: "Action", cc_mdl: "Model", cc_ctx: "Context",
     q5h: "5-hour quota", q7d: "7-day quota", reset_in: "to reset",
     st_alarm: "Alarm", st_error: "Error", st_busy: "Busy", st_thinking: "Thinking", st_success: "Done", st_off: "Off", st_unknown: "Unknown",
@@ -421,7 +423,7 @@ function renderNow(d) {
   /* 数据源列表 */
   const pcs = d.pcs || [];
   $("pcList").innerHTML = pcs.length ? `<table><tr><th>${t("pc_name")}</th><th>${t("pc_src")}</th><th>${t("pc_state")}</th><th>${t("pc_age")}</th></tr>` +
-    pcs.map(p => `<tr class="${p.slot === d.cur ? "cur" : ""}"><td>${esc(p.id)}${p.slot === d.cur ? " ◀" : ""}</td><td>${p.src === 1 ? t("src_wifi") + (p.ip ? " " + esc(p.ip) : "") : p.src === 2 ? t("src_usb") : t("src_none")}</td>` +
+    pcs.map(p => `<tr data-slot="${p.slot}" class="${p.slot === d.cur ? "cur" : p.online ? "pick" : "off"}"${p.online && p.slot !== d.cur ? ` title="${t("pc_pick")}"` : ""}><td>${esc(p.id)}${p.slot === d.cur ? " ◀" : ""}</td><td>${p.src === 1 ? t("src_wifi") + (p.ip ? " " + esc(p.ip) : "") : p.src === 2 ? t("src_usb") : t("src_none")}</td>` +
       `<td><span class="dot ${p.online ? "ok" : ""}"></span> ${p.online ? t("online") : t("offline")}</td><td class="num">${p.age >= 0 ? fmtDur(p.age) : "--"}</td></tr>`).join("") + "</table>"
     : `<div class="note">${t("nopc")}</div>`;
   /* 环境 */
@@ -446,6 +448,15 @@ function renderNow(d) {
     ss.map(s => `<tr><td>${esc(s.name || s.id)}</td><td style="color:${stColor(s.state)}">${t("st_" + s.state)}</td><td>${esc(s.act)}</td><td>${esc(s.mdl)}</td><td class="num">${s.ctx >= 0 ? s.ctx + "%" : "--"}</td></tr>`).join("") + "</table>"
     : `<div class="note">${t("cc_none")}</div>`;
 }
+/* 点选在线数据源行 → 切换设备当前显示的 PC（先本地高亮，再刷新确认） */
+$("pcList").onclick = async e => {
+  const tr = e.target.closest("tr.pick");
+  if (!tr) return;
+  const slot = +tr.dataset.slot;
+  if (lastNow) { lastNow.cur = slot; renderNow(lastNow); }
+  try { await post("/api/pc/select", { slot }); } catch (err) {}
+  setTimeout(pollNow, 300);
+};
 async function pollNow() {
   try { renderNow(await api("/api/now")); setConn(true); } catch (e) { setConn(false); }
 }

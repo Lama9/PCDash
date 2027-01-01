@@ -22,6 +22,9 @@ from urllib.parse import parse_qs, urlparse
 
 HERE = Path(__file__).resolve().parent
 START = time.time()
+# 模拟数据源：(名称, IP, 是否在线)；CUR 为当前显示槽位
+PCS = [("Lama-inc", "192.168.11.66", True), ("Studio", "192.168.11.69", True), ("Office", "192.168.11.70", False)]
+CUR = {"slot": 0}
 MOCK_AP = "--ap" in sys.argv          # uv run mock_server.py --ap  模拟配网热点模式
 
 FS_OPTS = [[0, "QQVGA (160x120)"], [5, "QVGA (320x240)"], [8, "VGA (640x480)"], [9, "SVGA (800x600)"],
@@ -56,7 +59,7 @@ def now_json():
     }
     return {
         "uptime": int(t - START), "time": time.strftime("%H:%M:%S", lt), "date": time.strftime("%Y-%m-%d", lt),
-        "cur": 0, "pcs": [pc(0, "Lama-inc", "192.168.11.66", True), pc(1, "Office", "192.168.11.70", False)],
+        "cur": CUR["slot"], "pcs": [pc(i, *PCS[i]) for i in range(len(PCS))],
         "room": {"valid": True, "t": 24, "h": 21},
         "cc": {"valid": True, "state": "busy", "count": 2,
                "quota": {"valid": True, "h5": 37, "d7": 64, "h5s": 8100, "d7s": 260000},
@@ -182,6 +185,15 @@ class H(BaseHTTPRequestHandler):
         if p in ("/api/wifi", "/api/forget", "/api/portal"):
             n = int(self.headers.get("Content-Length") or 0)
             print("[MOCK]", p, self.rfile.read(n).decode() if n else "")
+            return self.send(200, {"ok": True})
+        if p == "/api/pc/select":
+            # 模拟设备：仅允许切到在线的槽位
+            n = int(self.headers.get("Content-Length") or 0)
+            slot = json.loads(self.rfile.read(n) or b"{}").get("slot", -1)
+            if not (isinstance(slot, int) and 0 <= slot < len(PCS) and PCS[slot][2]):
+                return self.send(409, {"ok": False, "error": "offline"})
+            CUR["slot"] = slot
+            print("[MOCK] 切换到 PC", slot)
             return self.send(200, {"ok": True})
         if p == "/api/time/sync":
             SETTINGS["lastSync"] = time.time()

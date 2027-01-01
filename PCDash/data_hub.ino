@@ -140,3 +140,16 @@ void datahub_nextPC() {
   }
   xSemaphoreGive(g_data_mutex);
 }
+
+// 直接切换到指定槽位的 PC（网页点选）；序号无效或该 PC 离线时返回 false
+bool datahub_selectPC(int idx) {
+  xSemaphoreTake(g_data_mutex, portMAX_DELAY);
+  const bool ok = idx >= 0 && idx < app.pcCount && pcData[idx].connected;
+  if (ok && app.currentPC != idx) {
+    app.currentPC = idx;
+    app.forceRedraw = true;
+    Serial.printf("[DataHub] 切换到 PC: %s\n", pcData[idx].id);
+  }
+  xSemaphoreGive(g_data_mutex);
+  return ok;
+}
