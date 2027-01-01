@@ -1,14 +1,17 @@
 # PCDash — 桌面PC实时监控屏幕 产品需求文档 (PRD)
 
 > **变更记录**  
+> 日期：2027-01-01 · 修改模型：Claude Opus 5.5 · v1.6：统一 Web 服务与单页配置网页（概览/摄像头/网络/设置/系统）、STA/AP 配网与强制门户、设备 NETWORK 页、mDNS `pcdash.local`、SNTP 时区/NTP 配置、局域网 PC 自动发现（默认关）、PC 上限 3→6（PC 列表改存 NVS）、轮询任务协作式停止、服务端版本号 v1.6.0（新增 6.10/6.11/7.8，更新 1.2/5.4/7.1/7.2/8/9/10/11，新增附录 C）  
 > 日期：2026-12-31 · 修改模型：Claude Opus 5.5 · LVGL 性能优化：PARTIAL 局部刷新 + 40 行同步推屏（SPI DMA 关闭）、数据绑定按值变化更新、触摸快速预判、LVGL 内存池 128KB 移至 PSRAM、截图 PSRAM 影子帧缓冲、新增 PERF 串口命令（更新 6.5/6.7/6.8，新增 6.9）  
 > 日期：2026-12-31 · 修改模型：Claude Opus 5.5 · 启用 8MB OPI PSRAM（PSRAM 崩溃根因查明为固件占用 GPIO35/36/37）；外设引脚迁移为 DHT11=GPIO19、MP3_TX/蜂鸣器/I2S_BCLK=GPIO20、MP3_RX/I2S_LRC=GPIO48；新增 3.5 Web 摄像头高清截图说明  
 > 日期：2026-11-21 · 修改模型：Gemini 3.8 Flash  
 
-> **版本:** v1.5
-> **日期:** 2026-06-23
+> **版本:** v1.6（文件名沿用 v1.5，避免外部链接失效）
+> **日期:** 2027-01-01
 > **状态:** 迭代更新
-> **变更摘要:** WiFi 重连死锁 bug 修复；新增系统全状态指令 STATUS；HTTP 端口改为每槽位独立；支持翻页 PREV/NEXT 与轮换参数 AUTOSCROLL/SCROLLTIME；新增 5 大硬件声光模式与指令矩阵（MODE:1~5 与 AUDIO:1/0）；支持无声、蜂鸣器、MAX98357A I2S 功放、I2S+WS2812B 单线灯、串口 MP3 模块热切换与 EEPROM 持久化；实现 CC 状态跳变声效联动通知。
+> **v1.6 变更摘要:** 新增 Web 配置网页与配网（热点 + 强制门户 + NETWORK 页）、mDNS、时区/NTP 设置、局域网 PC 自动发现、最多 6 台 PC、服务端版本号；详见附录 C。
+>
+> **v1.5 变更摘要:** WiFi 重连死锁 bug 修复；新增系统全状态指令 STATUS；HTTP 端口改为每槽位独立；支持翻页 PREV/NEXT 与轮换参数 AUTOSCROLL/SCROLLTIME；新增 5 大硬件声光模式与指令矩阵（MODE:1~5 与 AUDIO:1/0）；支持无声、蜂鸣器、MAX98357A I2S 功放、I2S+WS2812B 单线灯、串口 MP3 模块热切换与 EEPROM 持久化；实现 CC 状态跳变声效联动通知。
 
 ---
 
@@ -44,7 +47,10 @@ PCDash 是一款桌面PC实时硬件监控屏幕。由一块基于 ESP32-S3 MCU 
 - **CPU/GPU 型号显示:** 标题栏显示实际 CPU/GPU 型号（如 "i7-12700KF"、"RTX 3060"），替代原静态文字
 - **天气四控件拆分:** 城市、描述、温度（Montserrat 字体，无中文字符，避免 U+B0 glyph 警告）、湿度各自独立；新增风向风力控件
 - **NTP 优先 + 串口回退:** WiFi 环境下 NTP 独立授时；无 WiFi 时自动降级为 PC 串口推送的系统时间
-- **多 PC 监控:** WiFi 模式下可同时连接多台 PC，触摸滑动切换显示
+- **多 PC 监控:** WiFi 模式下最多同时监控 **6 台** PC（v1.6 由 3 台扩充），触摸滑动或网页点选切换显示
+- **Web 配置网页（v1.6）:** 浏览器访问 `http://pcdash.local`（或设备 IP），单页网页含概览、摄像头、网络、设置、系统五个页签，中英文切换
+- **配网与强制门户（v1.6）:** 连不上路由器时自动开启无密码热点 `PCDash-XXXX`，手机连上自动弹出配网页；设备端 NETWORK 页显示二维码与网络状态
+- **局域网 PC 自动发现（v1.6）:** PC 端广播 mDNS `_pcdash._tcp`，设备开启后自动把新 PC 加入列表、跟随 IP 变化（默认关闭）
 - **DHT11 室内温湿度:** GPIO19（由 P8 飞线接入，保留板载 4.7K 上拉；2026-12-31 由 GPIO37 迁移），10 秒采样一次，实时显示室温/室湿；精度 ±2°C / ±5%RH；关中断保护 bit-bang 时序 + 失败自动重试 3 次 + 温度修正 -2°C
 - **PC 端跨平台:** Python 实现，Windows 下任务栏托盘运行，Linux 下 systemd 服务运行
 - **农历完整信息:** PC 端离线计算干支年月日、农历月日、节气，无需 API
@@ -83,6 +89,18 @@ PCDash 是一款桌面PC实时硬件监控屏幕。由一块基于 ESP32-S3 MCU 
 | 时间同步 | NTP 自主授时（每 30 分钟同步） | 使用 PC 下发 time 字段 |
 
 两种通道可同时工作。当两个通道同时收到同一台 PC 的数据时，USB 串口数据优先。
+
+**v1.6 起的网络拓扑：** ESP 自身也是一台 Web 服务器（端口 80），浏览器直接访问它完成查看与配置；PC 端额外广播 mDNS 服务供 ESP 自动发现。
+
+```mermaid
+flowchart LR
+  B[浏览器 / 手机] -- HTTP :80<br/>pcdash.local --> E[ESP32-S3<br/>Web 服务 + 配网]
+  E -- HTTP 轮询 :18266 --> P1[PC 服务 A]
+  E -- HTTP 轮询 :18266 --> P2[PC 服务 B]
+  P1 -. mDNS _pcdash._tcp .-> E
+  P2 -. mDNS _pcdash._tcp .-> E
+  M[手机] -- 连热点 PCDash-XXXX<br/>强制门户 --> E
+```
 
 ---
 
@@ -335,9 +353,11 @@ WiFi 和 USB 串口使用统一的 JSON 数据格式：
 
 - **协议:** HTTP/1.1 GET，局域网明文传输
 - **接口地址:** `http://<pc-ip>:<port>/api/status`
-- **默认端口:** 8266（`DEFAULT_HTTP_PORT`），每个设备槽位可独立配置不同端口
-- **轮询间隔:** 3000ms（`POLL_INTERVAL_MS`）
-- **请求超时:** 2000ms（`HTTP_TIMEOUT_MS`）
+- **默认端口:** 18266（`DEFAULT_HTTP_PORT`），每个设备槽位可独立配置不同端口
+- **轮询间隔:** 1000ms（`POLL_INTERVAL_MS`，每台 PC 独立 FreeRTOS 任务）
+- **请求超时:** 读超时 800ms（`HTTP_TIMEOUT_MS`）；TCP 连接超时 1500ms（`HTTP_CONNECT_TIMEOUT_MS`，v1.6 新增，离线 PC 快速失败，默认为 5s）
+- **服务启动期（v1.6）:** PC 服务首轮采集完成前 `/api/status` 返回 503；ESP 对 WiFi 来源缺少 `id` 的数据直接丢弃，避免登记出 `Unknown` 设备
+- **服务端版本（v1.6）:** `/api/status` 附带 `srv_ver`，`/api/ping` 返回 `{"status":"ok","ver":"1.6.0"}`（ESP 忽略未知字段）
 
 ### 5.5 USB 串口通信细节
 
@@ -613,6 +633,84 @@ flowchart LR
 | loop 单次最长 | 174 ms | 约 60 ms |
 | 静态 RAM | 114.8 KB | 约 70 KB |
 
+### 6.10 Web 服务与配置网页（v1.6）
+
+ESP 端所有网页与接口统一由 `web_server.cpp` 管理的一个 `esp_http_server` 提供（端口 80，最多 32 个路由、5 个连接、LRU 回收）。单页网页源文件在 `Tools/web_gen/src/index.html`，由 `gen_web.py` 做 JS 语法检查后 gzip 压缩生成 `PCDash/src/web/web_assets.h`（约 19KB），以 `Content-Encoding: gzip` 直接下发。`Tools/web_gen/mock_server.py` 可在 PC 上模拟全部接口做网页调试（`--ap` 模拟配网模式）。
+
+**页签：** 概览（CPU/GPU、数据源表、环境、Claude Code、屏幕截图）· 摄像头（默认关闭，离开页签自动关闭）· 网络（状态/扫描/保存并连接/忘记/开热点）· 设置（PC 列表、自动发现、时间、显示、设备名、声光）· 系统。
+
+**线程模型：** httpd 线程不直接改配置，而是把修改翻译成与串口相同格式的命令放入队列，由 `loop()` 中 `web_server_poll()` 交给 `wifi_handleCommand()` 执行——网页与串口走同一条路径、行为一致。
+
+```mermaid
+sequenceDiagram
+  participant B as 浏览器
+  participant H as httpd 线程
+  participant Q as 命令队列(16×160B)
+  participant L as loop()
+  B->>H: POST /api/settings {"scrollSec":5}
+  H->>H: 只翻译值有变化的字段
+  H->>Q: "SCROLLTIME:5"
+  H-->>B: {"ok":true,"queued":1}
+  L->>Q: web_server_poll() 取出
+  L->>L: wifi_handleCommand() 执行并写入存储
+```
+
+**主要接口：**
+
+| 接口 | 方法 | 说明 |
+|------|------|------|
+| `/` | GET | 单页网页（gzip） |
+| `/api/now` | GET | 当前数据：PC 列表、CC 会话与额度、室温、时间 |
+| `/api/info` | GET | 设备信息、内存、网络状态（模式/SSID/IP/热点） |
+| `/api/settings` | GET/POST | 读取/修改设置（PC 列表、轮播、声光、主机名、时区/NTP、自动发现开关） |
+| `/api/pc/select` | POST | `{"slot":n}` 切换当前显示的 PC（离线返回 409） |
+| `/api/discover` | POST | 立即搜索一次局域网 PC |
+| `/api/time/sync` | POST | 立即 NTP 同步 |
+| `/api/scan` · `/api/wifi` · `/api/forget` · `/api/portal` | GET/POST | WiFi 扫描 / 保存并连接 / 忘记 / 手动开热点 |
+| `/api/reboot` | POST | 延时重启 |
+| `/screenshot.bmp` | GET | 屏幕截图（影子帧缓冲） |
+| `/api/camera/*` | — | 摄像头 7 个接口 |
+
+### 6.11 网络管理：配网、强制门户与自动发现（v1.6）
+
+`net_manager.ino` 负责 STA/AP 状态机（设计参考 DHTProject），所有 WiFi API 只在 `net_poll()` 中调用，网页线程只置请求标志。
+
+```mermaid
+stateDiagram-v2
+  [*] --> CONNECTING: 有已存 SSID
+  [*] --> PORTAL: 无 SSID
+  CONNECTING --> CONNECTED: 连上路由器
+  CONNECTING --> PORTAL: 20 秒未连上
+  CONNECTED --> PORTAL: 断线超过 60 秒
+  PORTAL --> CONNECTED: 每 60 秒重试成功（有手机连着热点时不重试）
+  CONNECTED --> CONNECTED: 手动热点无人连接 3 分钟后关闭
+```
+
+- **热点：** 开放热点 `PCDash-XXXX`（MAC 后 4 位），IP `192.168.4.1`；DNSServer 把所有域名解析到本机，httpd 404 处理器把非本机 Host 的请求 302 跳转到配网页，手机自动弹出门户。连上路由器后热点再保留 15 秒。
+- **凭据：** WiFi 凭据存 NVS（密码最长 63 位），首次启动从旧 EEPROM 自动迁移。
+- **NETWORK 页（`net_screen.cpp`）：** 点主屏右上角 WiFi 标签进入，或配网模式自动弹出（USB 数据源在线时不弹）；左侧二维码（已连接时为网页地址，配网时为加入热点），右侧显示状态/WiFi/IP/信号/时间/网页/版本；自动弹出的情况下联网 15 秒后返回主屏。
+- **mDNS：** 主机名默认 `pcdash`（可在设置页修改），服务 `_http._tcp`。
+- **时间：** SNTP + POSIX 时区（默认 `CST-8`，NTP 默认 `ntp.aliyun.com` / `cn.pool.ntp.org`），网页可改时区、服务器并立即同步。
+
+**局域网 PC 自动发现（`pc_discovery.ino`，默认关闭）：**
+
+```mermaid
+flowchart TD
+  T[开关开启：每 2 分钟 / 点立即搜索] --> Q[独立任务 mdns_query_ptr<br/>_pcdash._tcp 等待 3 秒]
+  Q --> A[多网卡地址打分：同网段 > 同前两段 > 其它]
+  A --> M{合并}
+  M -- IP 已在列表 --> K[不动（端口不同则更新端口）]
+  M -- 同名 PC 离线且换了 IP --> U[替换为新 IP]
+  M -- 新 PC 且有空位 --> N[追加]
+  M -- 列表已满 --> I[忽略并记日志]
+  U --> C[拼成 PCLIST: 命令复用原路径]
+  N --> C
+```
+
+开关关闭时"立即搜索"只显示结果；网页结果列表可把未加入的 PC 一键填入表单。
+
+**轮询任务停止（v1.6 修复）：** 修改 PC 列表需要重启各 PC 的轮询任务。原实现直接 `vTaskDelete` 运行中的任务，若任务正持有 `g_data_mutex` 或 socket（离线 PC 常卡在 TCP 连接中），锁永不释放，主循环与网页卡死。现改为置停止标志、等任务做完当前请求后自行退出（最多等 4 秒，超时才强删兜底）。
+
 ---
 
 ## 7. PC 端软件架构
@@ -628,7 +726,8 @@ pcdash-server/
 │   ├── weather_info.py      # 天气 + 自动定位 + 风向风力
 │   └── lunar_info.py        # 农历完整信息 (sxtwl 离线计算)
 ├── transport/
-│   ├── http_server.py       # Flask HTTP 服务 (/api/status)
+│   ├── http_server.py       # Flask HTTP 服务 (/api/status、/api/ping、/api/cc-status)
+│   ├── mdns_announce.py     # v1.6：zeroconf 广播 _pcdash._tcp 供 ESP 自动发现
 │   └── serial_sender.py     # pyserial 数据推送 + 自动重连
 ├── config/
 │   ├── config_manager.py
@@ -636,6 +735,7 @@ pcdash-server/
 ├── ui/
 │   ├── tray_app.py
 │   └── config_dialog.py
+├── version.py               # v1.6：服务端版本号 __version__ 与变更记录
 └── requirements.txt
 ```
 
@@ -652,6 +752,7 @@ pcdash-server/
 | pystray | Windows 系统托盘图标 | Windows |
 | Pillow | 托盘图标生成 | 全平台 |
 | PyYAML | YAML 配置文件解析 | 全平台 |
+| zeroconf | mDNS 广播 `_pcdash._tcp`（v1.6，未安装时跳过广播不影响其它功能） | 全平台 |
 
 ### 7.3 CPU 型号采集 (system_info.py)
 
@@ -702,6 +803,22 @@ _ms_to_beaufort(ms)   # m/s → 蒲福风力等级（0-12级）
 
 参见 v1.2 §7.7（无变更）。
 
+### 7.8 mDNS 广播与版本号（v1.6）
+
+**mDNS 广播（`transport/mdns_announce.py`）：** 以 `<设备名>._pcdash._tcp.local.` 注册服务，TXT 记录 `id=设备名`、`ver=1`，地址为本机全部有效 IPv4。
+
+- 开机时服务可能早于网卡拿到 IP（systemd `network.target`），此时 zeroconf 绑定会落空——因此没有 IP 先每 5 秒检查一次，拿到地址后再创建实例。
+- 之后每 60 秒检查 IP，一旦变化（DHCP 换址、插拔网线）整体注销重建实例。
+- 未安装 zeroconf 时只打印警告、跳过广播。
+
+**版本号（`version.py`）：** `__version__ = "1.6.0"`，与同期固件 `APP_VERSION` 对齐；发布新功能或修复时递增。显示位置：启动日志（含程序目录与 Python 版本）、`/api/ping` 的 `ver`、`/api/status` 的 `srv_ver`、Windows 托盘菜单首行。
+
+```bash
+# 远程确认某台 PC 的服务端版本
+curl http://<pc-ip>:18266/api/ping
+# {"status":"ok","ver":"1.6.0"}
+```
+
 ---
 
 ## 8. 配置管理
@@ -721,6 +838,9 @@ wifi:
   enabled: true
   host: 0.0.0.0
   port: 8266
+
+mdns:
+  enabled: true              # v1.6：广播 _pcdash._tcp 供 ESP 自动发现（需 pip install zeroconf）
 
 gpu:
   enabled: true
@@ -742,7 +862,7 @@ background:
   image_path: ""             # 本地图片路径，启动时加载到 /api/background
 ```
 
-### 8.2 ESP 端配置 (EEPROM)
+### 8.2 ESP 端配置 (EEPROM + NVS)
 
 **EEPROM 存储布局（256 字节）：**
 
@@ -756,11 +876,25 @@ background:
 | 6 | 1 | 硬件外设声光模式 (1~5，默认 1) |
 | 7 | 1 | 全局发声开关 (0=静音, 1=开启，默认 1) |
 | 8 | 1 | 播报音量 (0~30，默认 25) |
-| 10-41 | 32 | WiFi SSID |
-| 42-73 | 32 | WiFi 密码 |
-| 80-127 | 48 | PC IP 列表 (3×16 bytes) |
-| 128 | 1 | PC 数量 |
-| 129-134 | 6 | 每槽位 HTTP 端口 (3×2 bytes, uint16_t 小端) |
+| 10-41 | 32 | WiFi SSID（v1.6 起仅用于首次迁移到 NVS） |
+| 42-73 | 32 | WiFi 密码（同上） |
+| 80-127 | 48 | PC IP 列表 (3×16 bytes，v1.6 起仅用于首次迁移到 NVS) |
+| 128 | 1 | PC 数量（同上） |
+| 129-134 | 6 | 每槽位 HTTP 端口 (3×2 bytes，同上) |
+| 150-152 | 3 | MP3 语音池条数（成功/工作/告警） |
+| 160-167 | 8 | 背景图哈希（v1.6 由 131 迁至 160，修复与端口表重叠） |
+
+> 旧 PC 区固定按 3 个槽位处理：若按 `MAX_PC_COUNT`（6）循环写会覆盖 150 起的字段。
+
+**NVS 存储（v1.6）：**
+
+| 命名空间 / 键 | 内容 | 默认 |
+|------|------|------|
+| `net` / `ssid`、`pass` | WiFi 凭据（密码最长 63 位） | 首次从 EEPROM 迁移 |
+| `net` / `host` | 主机名（mDNS `<host>.local`） | `pcdash` |
+| `net` / `tz`、`ntp1`、`ntp2` | POSIX 时区与 NTP 服务器 | `CST-8` / `ntp.aliyun.com` / `cn.pool.ntp.org` |
+| `net` / `mdisc` | 局域网 PC 自动发现开关 | 关闭 |
+| `pcs` / `list` | PC 列表，文本 `ip:port,ip:port`（空槽写 `:port` 保留顺序），最多 6 台 | 首次从 EEPROM 迁移 |
 
 **串口配置命令：**
 
@@ -779,6 +913,17 @@ background:
 | AUDIO | `AUDIO:1` 或 `0` | `AUDIO:1` | 开启（`1`/`ON`）或关闭（`0`/`OFF`/静音）语音与声音播报，写入 EEPROM 持久化 |
 | VOLUME | `VOLUME:0~30` 或 `VOL:` | `VOL:25` | 设置系统播报音量（0~30级，默认 25），写入 EEPROM 持久化并即时下发 |
 | HELP | `HELP` | `HELP` | 在串口打印所有配置命令的详细使用帮助（只打印说明，不改配置） |
+| PCLIST | `PCLIST:ip[:port],...` | `PCLIST:192.168.1.10,192.168.1.11:18266` | 整体替换 PC 列表并重启轮询（v1.6，网页设置与自动发现共用） |
+| SELECT | `SELECT:n` | `SELECT:1` | 直接切换到槽位 n 的 PC（需在线，v1.6） |
+| HOSTNAME | `HOSTNAME:name` | `HOSTNAME:pcdash` | 设置主机名，mDNS 立即生效（v1.6） |
+| TIMECFG | `TIMECFG:tz\|ntp1\|ntp2` | `TIMECFG:CST-8\|ntp.aliyun.com\|cn.pool.ntp.org` | 设置时区与 NTP 服务器（v1.6） |
+| TIMESYNC | `TIMESYNC` | `TIMESYNC` | 立即 NTP 同步（v1.6） |
+| PORTAL | `PORTAL` | `PORTAL` | 手动开启配网热点，无人连接 3 分钟后关闭（v1.6） |
+| FORGET | `FORGET` | `FORGET` | 清除 WiFi 凭据并进入配网（v1.6，远程操作慎用） |
+| DISCOVER | `DISCOVER:1` / `0` / `NOW` | `DISCOVER:NOW` | 开关局域网 PC 自动发现 / 立即搜索（v1.6） |
+| SCREEN | `SCREEN:MAIN` / `CC` / `NET` | `SCREEN:NET` | 远程切换屏幕（`NET` 为 v1.6 新增 NETWORK 页） |
+
+> **v1.6 变更：** 新增 `PCLIST`、`SELECT`、`HOSTNAME`、`TIMECFG`、`TIMESYNC`、`PORTAL`、`FORGET`、`DISCOVER`、`SCREEN:NET`；`WIFI:` 改为立即重连（无需重启），凭据存 NVS。
 
 > **v1.5 变更：** `PORT` 命令从全局 `PORT:8266` 改为每槽位 `PORT:index,port`；新增 `STATUS`、`DELPC`、翻页指令 `PREV`/`NEXT`、自动轮播开关 `AUTOSCROLL`、轮播间隔设置 `SCROLLTIME`、硬件模式切换 `MODE`、全局静音 `AUDIO` 及 `HELP` 帮助命令。
 
@@ -796,6 +941,8 @@ background:
 | RUNNING | 正常监控界面 | 收到有效数据 | 数据超时 > 30秒 |
 | DATA_TIMEOUT | 界面提示断开 | 超过 30秒未收到数据 | 重新收到数据 |
 
+> v1.6 起 WiFi 连接不再阻塞开机：连接/重连/配网热点由 `net_manager` 状态机负责（见 6.11），开机约 13 秒内联网。
+
 ### 9.2 PC 端容错
 
 | 场景 | 处理方式 |
@@ -808,6 +955,10 @@ background:
 | 串口断开 | 重连线程每 5 秒重试 |
 | WiFi 短暂断开 | 自动重连 + `wifiConnected` 标志恢复；断开超 30 秒周期性重试；重连成功后恢复轮询（v1.5 修复） |
 | HTTP 连续失败 | 计数器累计 + 日志含 RSSI 信号强度，辅助排查网络问题 |
+| 路由器连不上 / 密码错误 | 20 秒后自动开启配网热点 + 强制门户，热点模式每 60 秒重试路由器（v1.6） |
+| 修改 PC 列表时有离线 PC | 轮询任务协作式停止，TCP 连接超时 1.5 秒，不再卡死主循环与网页（v1.6 修复） |
+| PC 服务刚启动尚无数据 | `/api/status` 返回 503；ESP 丢弃无 `id` 的 WiFi 数据（v1.6 修复 `Unknown` 幽灵设备） |
+| PC 服务开机早于网卡拿到 IP | mDNS 广播等到有 IP 再创建，IP 变化整体重建（v1.6） |
 | DHT11 读取失败 | 关中断保护 + 失败自动重试 3 次；仍失败则 `app.roomValid = false`，UI 显示 "--"（v1.5 增强） |
 
 ---
@@ -816,7 +967,7 @@ background:
 
 ### 10.1 ArduinoOTA
 
-WiFi 连接成功后自动启动 OTA 服务，后续固件更新无需拔线烧录。
+~~WiFi 连接成功后自动启动 OTA 服务~~。**现状（2027-01-01 核对）：** 当前固件未集成 ArduinoOTA；v1.6 规划 Web 配置时经讨论决定暂不做 OTA 与网页管理密码，固件仍经 USB 烧录。
 
 ### 10.2 后续版本可扩展方向
 
@@ -842,6 +993,7 @@ WiFi 连接成功后自动启动 OTA 服务，后续固件更新无需拔线烧�
 | M5: WiFi + 多PC | WiFi 连接/重连修复、HTTP 轮询、触摸切换、每槽位独立端口、STATUS 命令 | 完成 |
 | M6: 托盘与配置 | Windows 托盘应用、配置界面、Linux systemd | 进行中 |
 | M7: 扩展功能 | PSRAM 支持（✅ 2026-12-31 已启用）、黄历宜忌、背景图、CC状态感知 | 进行中 |
+| M8: Web 配置与配网 | 统一 Web 服务与单页网页、设置页、STA/AP 配网 + 强制门户 + NETWORK 页、mDNS、时区/NTP、PC 自动发现、6 台 PC、服务端版本号 | ✅ 完成（2027-01-01，v1.6.0） |
 
 ---
 
@@ -870,7 +1022,20 @@ WiFi 连接成功后自动启动 OTA 服务，后续固件更新无需拔线烧�
 | 黄色 | (220, 180, 0) | 警告 |
 | 红色 | (220, 50, 50) | 危险/满载 |
 
-### C. v1.4 → v1.5 变更记录
+### C. v1.5 → v1.6 变更记录
+
+| 提交 | 章节/模块 | 变更内容 |
+|------|----------|---------|
+| `2eaf120` | 6.10 Web 服务 | 统一 `esp_http_server`；单页网页（概览/摄像头/系统）gzip 内嵌；摄像头页默认关闭、离开即关闭 |
+| `d1d8d9b` | 6.11 / 8.2 | 设置页（PC 列表/时间/显示/设备名/声光）；mDNS `pcdash.local`；SNTP + POSIX 时区/NTP 配置；`PCLIST`/`HOSTNAME`/`TIMECFG`/`TIMESYNC` |
+| `1488d16` | 6.11 | STA/AP 配网状态机、无密码热点 + 强制门户、设备 NETWORK 页（二维码）、WiFi 凭据改存 NVS、`PORTAL`/`FORGET`/`SCREEN:NET` |
+| `8a35835` | 6.10 | 概览页点选数据源行切换当前显示 PC（`SELECT:n`、`/api/pc/select`） |
+| `31e61aa` | 6.11 / 7.8 | 局域网 PC mDNS 自动发现（默认关闭）；PC 端 `mdns_announce.py`；`DISCOVER` 命令；设置页开关与结果列表 |
+| `309504f` | 8.2 / 9.2 | PC 上限 3→6，PC 列表改存 NVS 并从 EEPROM 迁移；主屏圆点补建居中；轮询任务协作式停止 + 连接超时 1.5s |
+| `1c26eb6` | 5.4 / 7.8 | 服务端版本号 v1.6.0（启动日志/`/api/ping`/托盘）；启动期 `/api/status` 返回 503，ESP 丢弃无 `id` 数据 |
+| — | 10.1 | 更正：当前固件未集成 ArduinoOTA |
+
+### D. v1.4 → v1.5 变更记录
 
 | 章节/模块 | 变更内容 |
 |----------|---------|
@@ -892,7 +1057,7 @@ WiFi 连接成功后自动启动 OTA 服务，后续固件更新无需拔线烧�
 | settings.ino | `http_port` 单变量 → `pc_ports[MAX_PC_COUNT]` 数组；EEPROM 布局 129-134 存 3 个 uint16_t；新增 `settings_savePort()` |
 | bg_loader.ino | 背景图下载 URL 改用 `pc_ports[pcIndex]` |
 
-### D. v1.3 → v1.4 变更记录（原附录 C）
+### E. v1.3 → v1.4 变更记录（原附录 C）
 
 | 章节/模块 | 变更内容 |
 |----------|---------|
@@ -916,7 +1081,7 @@ WiFi 连接成功后自动启动 OTA 服务，后续固件更新无需拔线烧�
 
 ---
 
-### E. v1.2 → v1.3 变更记录
+### F. v1.2 → v1.3 变更记录
 
 | 章节/模块 | 变更内容 |
 |----------|---------|

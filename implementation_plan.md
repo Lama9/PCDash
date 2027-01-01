@@ -1,6 +1,10 @@
 # 实施计划：按需启停 Web 摄像头功能支持（方案 A 零改线 → 方案 B 开启 OPI PSRAM）
 
 > **变更记录**  
+> 日期：2027-01-01  
+> 修改模型：Claude Opus 5.5  
+> 变更内容：新增第 8 节，记录 v1.6 Web 配置与配网（P0~P3）、PC 上限扩至 6 台、服务端版本号的分阶段实施、实测与问题修复（提交 `2eaf120`~`1c26eb6`）。  
+>
 > 日期：2026-12-31  
 > 修改模型：Claude Opus 5.5  
 > 变更内容：新增第 7 节，记录 PSRAM 启用后的 LVGL 刷新与截图优化（提交 `09028a6`）。  
@@ -174,3 +178,60 @@ flowchart TD
 - [x] 摄像头 QSXGA 截图、预览、启停回归正常
 - [x] 实物屏整屏显示、触摸滑动、CC 详情页进入/返回正常（用户确认）
 - [ ] SPI DMA 推屏：实测屏幕只显示前两个条带，下半屏空白（HTTP 截图却完整，因为取自影子缓冲），原因未定位，暂时关闭
+
+---
+
+## 8. v1.6 Web 配置与配网（2027-01-01 已落地）
+
+采用"方案 B"：在现有 `esp_http_server` 上自建，不引入 WiFiManager；网页风格与组织方式参考 DHTProject（单页、gzip 内嵌、生成脚本 + 模拟服务器）。每个阶段都按 **编译 → 备份 NVS → 远程烧录 → 实测 → 汇报 → 用户确认后提交** 推进。
+
+### 8.1 阶段与提交
+
+```mermaid
+flowchart LR
+  P0[P0 统一 Web 服务<br/>2eaf120] --> P1[P1 设置页 + mDNS + 时区<br/>d1d8d9b]
+  P1 --> P2[P2 配网 + 门户 + NETWORK 页<br/>1488d16]
+  P2 --> S[点选切换设备<br/>8a35835]
+  S --> P3[P3 PC 自动发现<br/>31e61aa]
+  P3 --> X6[6 台扩充 + 轮询修复<br/>309504f]
+  X6 --> V[服务端版本号<br/>1c26eb6]
+```
+
+| 阶段 | 主要改动 | 关键文件 |
+|------|---------|---------|
+| P0 | 一个 httpd 承载网页与全部接口；摄像头内联 HTML 移除，页签默认关、离开即关；截图接口并入 | `web_server.cpp`、`camera_server.cpp`、`Tools/web_gen/*` |
+| P1 | 设置页；网页修改翻译成串口命令经队列在 `loop()` 执行；NTP 改 SNTP + POSIX 时区（NVS）；mDNS；EEPROM 背景哈希 131→160 修复与端口表重叠 | `ntp.ino`、`settings.ino`、`wifi_client.ino` |
+| P2 | STA/AP 状态机（20s 连接超时、60s 断线、60s 重试、15s 热点保留、手动热点 3 分钟）；DNS 通配 + 404 跳转实现强制门户；NETWORK 页（lv_qrcode）；凭据迁 NVS | `net_manager.ino/.h`、`net_screen.cpp`、`lv_conf.h` |
+| 点选切换 | 概览数据源表在线行可点，离线置灰；`SELECT:n` | `data_hub.ino`、`index.html` |
+| P3 | PC 端 zeroconf 广播；ESP 独立任务查询、打分选址、合并后拼 `PCLIST:`；默认关闭 | `pc_discovery.ino/.h`、`pcdash-server/transport/mdns_announce.py` |
+| 6 台 | `MAX_PC_COUNT` 6；PC 列表存 NVS `pcs/list` 并迁移；圆点补建；JSON 缓冲加大 | `settings.ino`、`app_binddata.cpp`、`config.h` |
+| 版本号 | `version.py` v1.6.0；启动日志/`/api/ping`/托盘显示；启动期 503 + ESP 丢弃无 id 数据 | `pcdash-server/*`、`serial_recv.ino` |
+
+### 8.2 实测结果（节选）
+
+| 项目 | 结果 |
+|------|------|
+| 网页 | 首页约 19KB gzip；`/api/now` 约 0.1s；截图 BMP 约 0.4s |
+| 开机联网 | 非阻塞，约 13 秒连上并完成 NTP；旧 EEPROM 凭据与 PC 列表自动迁移 |
+| 强制门户 | 模拟安卓/苹果联网检测请求均 302 到 `http://192.168.4.1/`；局域网不存在地址仍 404 |
+| 手动热点 | 无人连接 3 分钟自动关闭 |
+| 自动发现 | 三台 PC 均被发现；WSL/Hyper-V 多网卡时正确选中 192.168.x 地址；列表满时忽略新 PC |
+| 6 台 | 3↔6 台（含 3 个离线 IP）反复保存 10 次不卡死；堆余约 180KB |
+| 用户设备前实测 | 点右上角 WiFi 标签进入 NETWORK 页、完整配网流程、点选切换均通过 |
+
+### 8.3 过程中发现并修复的问题
+
+| 问题 | 根因 | 修复 |
+|------|------|------|
+| 修改 PC 列表后主循环与网页卡死 | `vTaskDelete` 删除了正持有 `g_data_mutex`/socket 的轮询任务（离线 PC 常卡在 5s TCP 连接中） | 协作式停止（停止标志 + 等待自行退出，4s 兜底）；连接超时 1.5s |
+| 设备出现 `Unknown` 幽灵设备 | PC 服务首轮采集前 `/api/status` 返回无 `id` 的空数据 | 服务端首轮前返回 503；ESP 丢弃 WiFi 来源无 `id` 数据 |
+| Linux PC 开机后搜不到 | zeroconf 创建时网卡尚无 IP，socket 绑定落空，`update_service` 无法补救 | 无 IP 先等待；IP 变化整体重建实例 |
+| 195 更新后 GPU 显示 `--` | 系统自动升级 NVIDIA 用户态库（595.112.13）未重启，与已加载内核模块（.07）不一致；旧进程内存中仍是旧库故未暴露 | 重启 195（非代码问题） |
+| 某 PC 搜不到但版本正确 | 该 PC 运行服务的 Python 未安装 zeroconf | 安装 zeroconf 后重启服务 |
+| 6 台上限会覆盖 EEPROM 其它字段 | `saveWiFi` 初始化时按 `MAX_PC_COUNT` 循环写旧 PC 区 | 旧区固定按 3 槽处理 |
+
+### 8.4 部署说明
+
+- **ESP 固件：** arduino-cli 编译（`PSRAM=opi`），经 11.66 的 COM8 烧录；烧录前备份 NVS（`read-flash 0x9000 0x5000`）。
+- **PC 服务：** 各 PC 需 `pip install zeroconf`（阿里云镜像），更新代码后重启；用 `curl http://<pc-ip>:18266/api/ping` 确认版本。
+- **Linux（systemd）：** `sudo systemctl restart pcdash.service`；不要用 `pkill -f "pcdash-server/main.py"`，会误杀执行该命令的 ssh 会话。
