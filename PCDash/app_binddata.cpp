@@ -308,6 +308,28 @@ static void bind_cc_status(void) {
 }
 
 static void bind_dots(void) {
+    // SquareLine 只画了 3 个圆点：不足 MAX_PC_COUNT 时按第一个圆点的样式补建
+    for (int i = (int)lv_obj_get_child_count(ui_pnldots); i < MAX_PC_COUNT; i++) {
+        lv_obj_t* dot = lv_obj_create(ui_pnldots);
+        lv_obj_set_size(dot, 7, 6);
+        lv_obj_set_y(dot, 1);
+        lv_obj_remove_flag(dot, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_style_radius(dot, 0, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(dot, 255, LV_PART_MAIN);
+        lv_obj_set_style_border_width(dot, 0, LV_PART_MAIN);
+        lv_obj_set_style_pad_all(dot, 0, LV_PART_MAIN);
+    }
+    // 按实际台数居中排列（圆点宽 7、间距 10，屏宽 320）
+    static int s_lastCount = -1;
+    const int cnt = (int)app.pcCount;
+    if (cnt != s_lastCount) {
+        s_lastCount = cnt;
+        const int x0 = 160 - (cnt * 10 - 3) / 2;
+        for (int i = 0; i < MAX_PC_COUNT; i++) {
+            lv_obj_t* dot = lv_obj_get_child(ui_pnldots, i);
+            if (dot) lv_obj_set_x(dot, x0 + i * 10);
+        }
+    }
     for (int i = 0; i < MAX_PC_COUNT; i++) {
         lv_obj_t* dot = lv_obj_get_child(ui_pnldots, i);
         if (!dot) continue;

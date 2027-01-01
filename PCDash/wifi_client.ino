@@ -60,6 +60,7 @@ void wifi_pollPC(byte index) {
   HTTPClient http;
   http.begin(wifiClient, url);
   http.setTimeout(HTTP_TIMEOUT_MS);
+  http.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);   // 离线 PC 快速失败（默认 5s）
 
   int httpCode = http.GET();
   if (httpCode == HTTP_CODE_OK) {
@@ -214,7 +215,6 @@ void wifi_handleCommand(const String &cmd) {
     }
     Serial.flush();
   }
-  // HOSTNAME:name — 设置主机名（mDNS http://name.local）
   // DISCOVER:1/0 — 开关局域网 PC 自动发现（mDNS）；DISCOVER / DISCOVER:NOW — 立即搜索一次
   else if (cmd.equalsIgnoreCase("DISCOVER") || (cmd.length() > 9 && cmd.substring(0, 9).equalsIgnoreCase("DISCOVER:"))) {
     String v = cmd.length() > 9 ? cmd.substring(9) : String("NOW");
@@ -230,6 +230,7 @@ void wifi_handleCommand(const String &cmd) {
     }
     Serial.flush();
   }
+  // HOSTNAME:name — 设置主机名（mDNS http://name.local）
   else if (cmd.length() >= 9 && cmd.substring(0, 9).equalsIgnoreCase("HOSTNAME:")) {
     String h = cmd.substring(9);
     h.trim();
@@ -314,8 +315,8 @@ void wifi_handleCommand(const String &cmd) {
       Serial.printf("  网络模式: %s  主机名: %s.local\n",
                     ns.mode == NET_CONNECTED ? "已连接" : ns.mode == NET_PORTAL ? "配网热点" : "连接中", ns.hostname);
       if (ns.apActive) Serial.printf("  配网热点: %s  http://%s/  已连接 %d 台\n", ns.apSsid, ns.apIp, ns.apClients);
-    }
       Serial.printf("  PC 自动发现: %s  上次搜索: %ld 秒前%s\n", disc_enabled() ? "开启" : "关闭", (long)disc_lastAgo(), disc_busy() ? "（搜索中）" : "");
+    }
     Serial.printf("  HTTP连续失败: %lu\n", httpFailCount);
 
     // NTP
@@ -664,9 +665,9 @@ void wifi_handleCommand(const String &cmd) {
     Serial.println("  HOSTNAME:name            - 设置主机名 (mDNS: http://name.local，默认 pcdash)");
     Serial.println("  TIMECFG:tz|ntp1|ntp2     - 设置 POSIX 时区与 NTP 服务器 (如 TIMECFG:CST-8|ntp.aliyun.com|cn.pool.ntp.org)");
     Serial.println("  TIMESYNC                 - 立即重新同步 NTP 时间");
-    Serial.println("  STATUS                   - 打印系统全量运行状态与诊断信息");
     Serial.println("  DISCOVER:1/0             - 开关局域网 PC 自动发现 (mDNS _pcdash._tcp，默认关)");
     Serial.println("  DISCOVER[:NOW]           - 立即搜索一次局域网 PC");
+    Serial.println("  STATUS                   - 打印系统全量运行状态与诊断信息");
     Serial.println("  PREV / PAGE:PREV         - 翻到上一页（上一台设备）");
     Serial.println("  NEXT / PAGE:NEXT         - 翻到下一页（下一台设备）");
     Serial.println("  SELECT:n                 - 直接切换到槽位 n 的设备（需在线）");
@@ -696,24 +697,44 @@ void wifi_handleCommand(const String &cmd) {
 }
 
 // 停止所有 Poll Task（重配置槽位前调用）
+// 协作式停止：置停止标志，等各任务做完当前请求后自行退出。
+// 不能直接 vTaskDelete 运行中的任务——它可能正持有 g_data_mutex 或 socket，被删后永不释放，
+// 导致主循环与网页卡死（离线 PC 的任务常卡在 TCP 连接中，台数多时极易触发）。
+static volatile bool s_pollStop = false;
+static volatile bool s_pollAlive[MAX_PC_COUNT];
+
 static void wifi_stopPollTasks() {
-  for (byte i = 0; i < MAX_PC_COUNT; i++) {
-    if (s_pollHandles[i] != nullptr) {
-      vTaskDelete(s_pollHandles[i]);
-      s_pollHandles[i] = nullptr;
-    }
+  s_pollStop = true;
+  const uint32_t t0 = millis();
+  for (;;) {
+    bool any = false;
+    for (byte i = 0; i < MAX_PC_COUNT; i++) if (s_pollAlive[i]) any = true;
+    if (!any || millis() - t0 > 4000) break;   // 连接超时 1.5s + 读超时 0.8s，4s 足够
+    delay(20);
   }
+  for (byte i = 0; i < MAX_PC_COUNT; i++) {
+    if (s_pollAlive[i] && s_pollHandles[i] != nullptr) {
+      Serial.printf("[WiFi] Poll Task PC%d 未按时退出，强制删除\n", i);   // 兜底，正常不应出现
+      vTaskDelete(s_pollHandles[i]);
+    }
+    s_pollAlive[i]   = false;
+    s_pollHandles[i] = nullptr;
+  }
+  s_pollStop = false;
 }
 
 // ── FreeRTOS Poll Task：每台 PC 独立运行于 Core 0 ─────────────
 static void poll_task(void* param) {
   byte idx = (byte)(uintptr_t)param;
-  for (;;) {
+  while (!s_pollStop) {
     if (wifi_isConnected() && idx < pc_ip_count && strlen(pc_ips[idx]) > 0) {
       wifi_pollPC(idx);
     }
-    vTaskDelay(pdMS_TO_TICKS(POLL_INTERVAL_MS));
+    // 分段休眠，停止请求最多延迟 50ms 响应
+    for (uint32_t t = 0; t < POLL_INTERVAL_MS && !s_pollStop; t += 50) vTaskDelay(pdMS_TO_TICKS(50));
   }
+  s_pollAlive[idx] = false;
+  vTaskDelete(nullptr);
 }
 
 // 为每台已配置 PC 启动独立 Poll Task（在 wifi_init 之后调用）
@@ -723,7 +744,9 @@ void wifi_startPollTasks() {
     Serial.println("[WiFi] Poll Task 未启动（WiFi未启用或无IP配置）");
     return;
   }
+  s_pollStop = false;
   for (byte i = 0; i < pc_ip_count && i < MAX_PC_COUNT; i++) {
+    s_pollAlive[i] = true;
     char name[16];
     snprintf(name, sizeof(name), "poll_pc%d", i);
     xTaskCreatePinnedToCore(

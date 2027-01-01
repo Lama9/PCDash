@@ -138,7 +138,7 @@ static void _pc_json(JBuf& j, int i, const MonitorData& d) {
 }
 
 static esp_err_t _now_handler(httpd_req_t* req) {
-    JBuf j(8192);
+    JBuf j(16384);   // 6 台 PC + CC 会话，PSRAM 中分配
     j.add("{\"uptime\":%lu", (unsigned long)(millis() / 1000));
     if (timeStatus() != timeNotSet) {
         time_t t = now();
@@ -225,7 +225,7 @@ static esp_err_t _info_handler(httpd_req_t* req) {
 
 // ── /api/settings：读取 / 修改设置 ───────────────────────────────
 static esp_err_t _settings_get_handler(httpd_req_t* req) {
-    JBuf j(2048);
+    JBuf j(3072);
     j.add("{\"pcs\":[");
     for (int i = 0; i < pc_ip_count && i < MAX_PC_COUNT; i++) {
         j.add("%s{\"ip\":", i ? "," : ""); j.str(pc_ips[i]);

@@ -128,9 +128,10 @@ static_assert(!PIN_IS_OPI_PSRAM(DHT11_PIN) && !PIN_IS_OPI_PSRAM(PIN_BUZZER_PWM) 
 #define AUTO_SCROLL_MS    3000    // 设备自动切换间隔（毫秒）
 #define DEBOUNCE_MS       50      // 按键消抖
 #define LONG_PRESS_MS     1500    // 长按判定
-#define MAX_PC_COUNT      3       // 最多监控 PC 数量
+#define MAX_PC_COUNT      6       // 最多监控 PC 数量（PC 列表存 NVS，改上限无需改存储布局）
 #define WIFI_TIMEOUT_MS   15000   // WiFi 连接超时
 #define HTTP_TIMEOUT_MS   800     // HTTP 请求超时（缩短以快速失败）
+#define HTTP_CONNECT_TIMEOUT_MS 1500  // TCP 连接超时（局域网正常 <50ms；离线 PC 快速失败）
 #define POLL_TASK_STACK   8192    // Poll Task 栈大小（含 HTTPClient + JSON 解析）
 #define DEFAULT_HTTP_PORT 18266
 

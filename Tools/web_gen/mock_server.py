@@ -33,7 +33,7 @@ CAM = {"active": False, "framesize": 8, "quality": 10, "brightness": 0, "contras
        "sharpness": 1, "ae_level": 0, "wb_mode": 0, "lenc": 1, "aec2": 1, "vflip": 1, "hmirror": 0, "focus": 0}
 
 
-SETTINGS = {"pcs": [{"ip": "192.168.11.66", "port": 18266}, {"ip": "192.168.11.69", "port": 18266}], "maxPc": 3,
+SETTINGS = {"pcs": [{"ip": "192.168.11.66", "port": 18266}, {"ip": "192.168.11.69", "port": 18266}], "maxPc": 6,
             "defPort": 18266, "autoScroll": False, "scrollSec": 3, "hwMode": 5, "audio": True, "volume": 25,
             "voicePack": True, "voiceCnt": [8, 8, 8], "voiceMax": 99, "hostname": "pcdash", "tz": "CST-8",
             "ntp1": "ntp.aliyun.com", "ntp2": "cn.pool.ntp.org", "lastSync": time.time() - 120,
