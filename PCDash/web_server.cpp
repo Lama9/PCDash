@@ -16,6 +16,7 @@
 #include "web_server.h"
 #include "camera_server.h"
 #include "screenshot.h"
+#include "net_manager.h"
 #include "src/web/web_assets.h"
 
 extern MonitorData pcData[MAX_PC_COUNT];
@@ -26,7 +27,6 @@ extern bool        wifi_isConnected();
 extern byte        pc_ip_count;
 extern uint16_t    pc_ports[MAX_PC_COUNT];
 extern void        wifi_handleCommand(const String& cmd);
-extern const char* net_hostname();
 extern const char* ntp_tz();
 extern const char* ntp_server1();
 extern const char* ntp_server2();
@@ -210,10 +210,15 @@ static esp_err_t _info_handler(httpd_req_t* req) {
     j.add(",\"mac\":\"%s\",\"hostname\":", WiFi.macAddress().c_str());
     j.str((String(net_hostname()) + ".local").c_str());
     j.add(",\"reset\":\"%s\"", _reset_reason());
-    const bool conn = wifi_isConnected();
-    j.add(",\"wifi\":{\"connected\":%s,\"ssid\":", conn ? "true" : "false");
-    j.str(conn ? WiFi.SSID().c_str() : "");
-    j.add(",\"ip\":\"%s\",\"rssi\":%d}}", conn ? WiFi.localIP().toString().c_str() : "", conn ? (int)WiFi.RSSI() : 0);
+    NetStatus ns;
+    net_getStatus(ns);
+    j.add(",\"wifi\":{\"mode\":\"%s\",\"connected\":%s,\"ssid\":",
+          ns.mode == NET_CONNECTED ? "connected" : ns.mode == NET_PORTAL ? "portal" : "connecting",
+          ns.staConnected ? "true" : "false");
+    j.str(ns.ssid);
+    j.add(",\"ip\":\"%s\",\"rssi\":%d,\"ap\":%s,\"apSsid\":", ns.ip, ns.rssi, ns.apActive ? "true" : "false");
+    j.str(ns.apSsid);
+    j.add(",\"apIp\":\"%s\",\"apClients\":%d}}", ns.apIp, ns.apClients);
     return _send_jbuf(req, j);
 }
 
@@ -315,6 +320,74 @@ static esp_err_t _settings_post_handler(httpd_req_t* req) {
     return web_send_json(req, fail ? "503 Service Unavailable" : "200 OK", resp);
 }
 
+// ── 网络：扫描 / 配网 / 忘记 / 手动热点 ──────────────────────────
+// GET /api/scan：首次请求启动异步扫描并返回 scanning，网页每 1.5s 轮询直到拿到列表
+static esp_err_t _scan_handler(httpd_req_t* req) {
+    const int n = WiFi.scanComplete();
+    if (n == WIFI_SCAN_FAILED) {
+        net_requestScan();
+        return web_send_json(req, "200 OK", "{\"scanning\":true}");
+    }
+    if (n == WIFI_SCAN_RUNNING) return web_send_json(req, "200 OK", "{\"scanning\":true}");
+    JBuf j(4096);
+    j.add("{\"scanning\":false,\"list\":[");
+    for (int i = 0; i < n; i++) {
+        j.add("%s{\"ssid\":", i ? "," : ""); j.str(WiFi.SSID(i).c_str());
+        j.add(",\"rssi\":%d,\"open\":%s}", (int)WiFi.RSSI(i), WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? "true" : "false");
+    }
+    j.add("]}");
+    WiFi.scanDelete();      // 下次请求重新扫描
+    return _send_jbuf(req, j);
+}
+
+// POST /api/wifi  body: {"ssid":"...","pass":"..."}
+static esp_err_t _wifi_handler(httpd_req_t* req) {
+    char body[256];
+    JsonDocument doc;
+    if (_read_body(req, body, sizeof(body)) < 0 || deserializeJson(doc, body))
+        return web_send_json(req, "400 Bad Request", "{\"ok\":false,\"error\":\"body\"}");
+    const char* ssid = doc["ssid"] | "";
+    const char* pass = doc["pass"] | "";
+    if (!ssid[0] || strlen(ssid) > 32 || strlen(pass) > 63)
+        return web_send_json(req, "400 Bad Request", "{\"ok\":false,\"error\":\"ssid/pass\"}");
+    net_requestWifi(ssid, pass);
+    return web_send_json(req, "200 OK", "{\"ok\":true}");
+}
+
+static esp_err_t _forget_handler(httpd_req_t* req) {
+    net_requestForget();
+    return web_send_json(req, "200 OK", "{\"ok\":true}");
+}
+
+static esp_err_t _portal_handler(httpd_req_t* req) {
+    net_requestPortal();
+    return web_send_json(req, "200 OK", "{\"ok\":true}");
+}
+
+// 未匹配的请求：配网热点模式下统一 302 到首页（手机系统的联网探测会因此弹出"登录网络"页）
+static esp_err_t _not_found_handler(httpd_req_t* req, httpd_err_code_t err) {
+    NetStatus ns;
+    net_getStatus(ns);
+    // 访问的是本机 STA 地址或 mDNS 名（局域网用户）→ 普通 404，不跳转
+    char host[64] = "";
+    httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host));
+    char* colon = strchr(host, ':');
+    if (colon) *colon = '\0';
+    char local[40];
+    snprintf(local, sizeof(local), "%s.local", ns.hostname);
+    const bool lanHost = (ns.ip[0] && strcmp(host, ns.ip) == 0) || strcasecmp(host, local) == 0;
+    if (net_isPortal() && !lanHost) {
+        char loc[40];
+        snprintf(loc, sizeof(loc), "http://%s/", ns.apIp);
+        httpd_resp_set_status(req, "302 Found");
+        httpd_resp_set_hdr(req, "Location", loc);
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+        return httpd_resp_send(req, NULL, 0);
+    }
+    httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Not found");
+    return ESP_FAIL;
+}
+
 static esp_err_t _timesync_handler(httpd_req_t* req) {
     return web_send_json(req, _queue_cmd("TIMESYNC") ? "200 OK" : "503 Service Unavailable", "{\"ok\":true}");
 }
@@ -349,16 +422,22 @@ static void _start(void) {
     web_server_register("/api/settings",   HTTP_GET,  _settings_get_handler);
     web_server_register("/api/settings",   HTTP_POST, _settings_post_handler);
     web_server_register("/api/time/sync",  HTTP_POST, _timesync_handler);
+    web_server_register("/api/scan",       HTTP_GET,  _scan_handler);
+    web_server_register("/api/wifi",       HTTP_POST, _wifi_handler);
+    web_server_register("/api/forget",     HTTP_POST, _forget_handler);
+    web_server_register("/api/portal",     HTTP_POST, _portal_handler);
+    httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, _not_found_handler);
     web_server_register("/screenshot.bmp", HTTP_GET,  screenshot_http_handler);
     camera_server_register_routes();
 
     Serial.printf("[WEB] 网页已就绪: http://%s/ (页面 %u 字节 gzip)\n",
-                  WiFi.localIP().toString().c_str(), (unsigned)sizeof(WEB_INDEX_HTML_GZ));
+                  wifi_isConnected() ? WiFi.localIP().toString().c_str() : WiFi.softAPIP().toString().c_str(),
+                  (unsigned)sizeof(WEB_INDEX_HTML_GZ));
 }
 
 void web_server_poll(void) {
     if (!s_cmdQueue) s_cmdQueue = xQueueCreate(WEB_CMD_DEPTH, WEB_CMD_LEN);
-    if (s_httpd == NULL && wifi_isConnected()) _start();
+    if (s_httpd == NULL && net_isUp()) _start();   // STA 已连接或配网热点已开启
 
     // 执行网页投递的设置命令（与串口命令同一入口）
     char cmd[WEB_CMD_LEN];

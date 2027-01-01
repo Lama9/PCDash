@@ -14,6 +14,7 @@ import json
 import math
 import random
 import struct
+import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -21,6 +22,7 @@ from urllib.parse import parse_qs, urlparse
 
 HERE = Path(__file__).resolve().parent
 START = time.time()
+MOCK_AP = "--ap" in sys.argv          # uv run mock_server.py --ap  模拟配网热点模式
 
 FS_OPTS = [[0, "QQVGA (160x120)"], [5, "QVGA (320x240)"], [8, "VGA (640x480)"], [9, "SVGA (800x600)"],
            [10, "XGA (1024x768)"], [11, "HD (1280x720)"], [13, "UXGA (1600x1200)"], [21, "QSXGA (2560x1920)"]]
@@ -67,7 +69,10 @@ def info_json():
     return {"app": "PCDash", "version": "1.6.0", "build": "Dec 31 2026 12:00:00", "uptime": int(time.time() - START),
             "cpuMHz": 240, "heap": 141000, "heapMin": 98000, "heapMaxBlock": 65000, "psram": 5100000, "psramTotal": 8388608,
             "mac": "AA:BB:CC:DD:EE:FF", "hostname": "pcdash.local", "reset": "POWERON",
-            "wifi": {"connected": True, "ssid": "Lama-inc", "ip": "192.168.11.50", "rssi": -58}}
+            "wifi": {"mode": "portal", "connected": False, "ssid": "", "ip": "", "rssi": 0, "ap": True,
+                     "apSsid": "PCDash-4BB8", "apIp": "192.168.4.1", "apClients": 1} if MOCK_AP else
+                    {"mode": "connected", "connected": True, "ssid": "Lama-inc", "ip": "192.168.11.50", "rssi": -58,
+                     "ap": False, "apSsid": "PCDash-4BB8", "apIp": "", "apClients": 0}}
 
 
 def cam_status(ok=True, err=""):
@@ -128,6 +133,10 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, info_json())
         if p == "/api/settings":
             return self.send(200, settings_json())
+        if p == "/api/scan":
+            return self.send(200, {"scanning": False, "list": [{"ssid": "Lama-inc", "rssi": -45, "open": False},
+                                                                {"ssid": "autx", "rssi": -60, "open": False},
+                                                                {"ssid": "Guest", "rssi": -78, "open": True}]})
         if p == "/screenshot.bmp":
             return self.send(200, screenshot_bmp(), "image/bmp")
         if p == "/api/camera/status":
@@ -170,6 +179,10 @@ class H(BaseHTTPRequestHandler):
             print("[MOCK] 设置:", body)
             SETTINGS.update({k: v for k, v in body.items() if k in SETTINGS})
             return self.send(200, {"ok": True, "queued": len(body)})
+        if p in ("/api/wifi", "/api/forget", "/api/portal"):
+            n = int(self.headers.get("Content-Length") or 0)
+            print("[MOCK]", p, self.rfile.read(n).decode() if n else "")
+            return self.send(200, {"ok": True})
         if p == "/api/time/sync":
             SETTINGS["lastSync"] = time.time()
             return self.send(200, {"ok": True})

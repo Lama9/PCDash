@@ -35,6 +35,12 @@ static void cc_btn_cb(lv_event_t* e) {
     }
 }
 
+// ── 状态栏连接类型标签（右上角 WiFi / AP）点击 → 打开 NETWORK 页 ──
+extern void net_screen_open(bool autoEntered);
+static void conn_lbl_cb(lv_event_t* e) {
+    net_screen_open(false);
+}
+
 // ── 触摸调试回调（确认 LVGL 层是否收到触摸）────────────────────
 static void touch_debug_cb(lv_event_t* e) {
     lv_indev_t* indev = lv_indev_get_act();
@@ -88,6 +94,11 @@ void ui_events_init(void) {
 
     // CC 状态按钮点击 → 打开详情屏幕
     lv_obj_add_event_cb(ui_ButCCStatus, cc_btn_cb, LV_EVENT_CLICKED, NULL);
+
+    // 右上角连接类型标签：可点击（标签较小，扩大点击区域）→ NETWORK 页
+    lv_obj_add_flag(ui_lblconntype, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(ui_lblconntype, 14);
+    lv_obj_add_event_cb(ui_lblconntype, conn_lbl_cb, LV_EVENT_CLICKED, NULL);
 
     // 触摸调试：主屏 + CC按钮均监听 PRESSED，确认 LVGL 坐标命中
     lv_obj_add_event_cb(ui_scrmain,    touch_debug_cb, LV_EVENT_PRESSED, NULL);

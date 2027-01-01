@@ -26,68 +26,26 @@ bool wifi_isConnected() { return wifiConnected; }
 
 static TaskHandle_t s_pollHandles[MAX_PC_COUNT];  // Poll Task 句柄
 
+// 启动网络（非阻塞）：连接 / 重连 / 配网热点均由 net_manager 的状态机负责
 void wifi_init() {
-  // 如果没有 WiFi 凭据则跳过
-  if (strlen(wifi_ssid) == 0) {
-    Serial.println("[WiFi] 无 SSID 配置，WiFi 功能禁用");
-    Serial.println("[WiFi] 可通过串口命令配置: WIFI:ssid,password");
-    wifiEnabled = false;
-    return;
-  }
-
   wifiEnabled = true;
   app.sysState = STATE_WIFI_CONNECTING;
-
-  Serial.printf("[WiFi] 连接到 %s ...\n", wifi_ssid);
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(wifi_ssid, wifi_pass);
-
-  unsigned long startTime = millis();
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(100);
-    if (millis() - startTime > WIFI_TIMEOUT_MS) {
-      Serial.println("[WiFi] 连接超时");
-      wifiConnected = false;
-      return;
-    }
-  }
-
-  wifiConnected = true;
-  Serial.print("[WiFi] 已连接，IP: ");
-  Serial.println(WiFi.localIP());
-  ntp_init();
+  net_start();
 }
 
+// 只跟踪 STA 连接状态，供 Poll Task 与网页判断（重连由 net_manager 处理）
 void wifi_poll() {
-  if (!wifiEnabled) return;
-
-  // WiFi 断开 → 检测重连
-  if (WiFi.status() != WL_CONNECTED) {
-    if (wifiConnected) {
-      // 刚刚断开
-      wifiConnected = false;
-      wifiDisconnectTime = millis();
-      Serial.println("[WiFi] 连接断开，尝试重连...");
-      WiFi.reconnect();
-    } else if (millis() - wifiDisconnectTime > 30000) {
-      // 断开超过 30 秒，再次尝试重连
-      Serial.println("[WiFi] 重连超时，再次尝试...");
-      WiFi.reconnect();
-      wifiDisconnectTime = millis();
-    }
-    return;
-  }
-
-  // WiFi 已连接但标志还是 false → 说明刚恢复
-  if (!wifiConnected) {
+  const bool c = (WiFi.status() == WL_CONNECTED);
+  if (c && !wifiConnected) {
     wifiConnected = true;
     httpFailCount = 0;
-    Serial.printf("[WiFi] 重连成功，IP: %s (断开 %lums)\n",
-                  WiFi.localIP().toString().c_str(),
-                  millis() - wifiDisconnectTime);
+    Serial.printf("[WiFi] 已连接，IP: %s%s\n", WiFi.localIP().toString().c_str(),
+                  wifiDisconnectTime ? "（重连）" : "");
+  } else if (!c && wifiConnected) {
+    wifiConnected = false;
+    wifiDisconnectTime = millis();
+    Serial.println("[WiFi] 连接断开");
   }
-
-  // 轮询由独立 Poll Task 负责，此处仅管理 WiFi 连接状态
 }
 
 void wifi_pollPC(byte index) {
@@ -131,11 +89,23 @@ void wifi_handleCommand(const String &cmd) {
     if (comma > 0) {
       String ssid = params.substring(0, comma);
       String pass = params.substring(comma + 1);
-      settings_saveWiFi(ssid.c_str(), pass.c_str());
-      Serial.printf("[CMD] WIFI OK: ssid=%s\n", ssid.c_str());
+      net_requestWifi(ssid.c_str(), pass.c_str());   // 保存到 NVS 并立即重连（无需重启）
+      Serial.printf("[CMD] WIFI OK: ssid=%s，正在连接\n", ssid.c_str());
     } else {
       Serial.println("[CMD] WIFI 格式错误，应为 WIFI:ssid,password");
     }
+    Serial.flush();
+  }
+  // PORTAL — 手动打开配网热点（无人连接 3 分钟后自动关闭）
+  else if (cmd.equalsIgnoreCase("PORTAL")) {
+    net_requestPortal();
+    Serial.println("[CMD] PORTAL OK: 正在开启配网热点");
+    Serial.flush();
+  }
+  // FORGET — 清除 WiFi 配置并进入配网
+  else if (cmd.equalsIgnoreCase("FORGET")) {
+    net_requestForget();
+    Serial.println("[CMD] FORGET OK: 已清除 WiFi，进入配网");
     Serial.flush();
   }
   // PCIP:index,ip
@@ -320,6 +290,13 @@ void wifi_handleCommand(const String &cmd) {
     if (wifiConnected) {
       Serial.printf("  IP:   %s\n", WiFi.localIP().toString().c_str());
       Serial.printf("  RSSI: %d dBm\n", WiFi.RSSI());
+    }
+    {
+      NetStatus ns;
+      net_getStatus(ns);
+      Serial.printf("  网络模式: %s  主机名: %s.local\n",
+                    ns.mode == NET_CONNECTED ? "已连接" : ns.mode == NET_PORTAL ? "配网热点" : "连接中", ns.hostname);
+      if (ns.apActive) Serial.printf("  配网热点: %s  http://%s/  已连接 %d 台\n", ns.apSsid, ns.apIp, ns.apClients);
     }
     Serial.printf("  HTTP连续失败: %lu\n", httpFailCount);
 
@@ -620,13 +597,17 @@ void wifi_handleCommand(const String &cmd) {
         if (scr) lv_screen_load_anim(scr, LV_SCR_LOAD_ANIM_NONE, 0, 0, false);
       }
       Serial.println("[CMD] SCREEN OK: CC 详情页");
+    } else if (val.equalsIgnoreCase("NET")) {
+      extern void net_screen_open(bool autoEntered);
+      net_screen_open(false);
+      Serial.println("[CMD] SCREEN OK: NETWORK 页");
     } else if (val.equalsIgnoreCase("MAIN")) {
       // 从 CC 页返回时自动删除 CC 屏（与返回按钮行为一致）
       bool fromCC = lv_screen_active() != ui_scrmain;
       lv_screen_load_anim(ui_scrmain, LV_SCR_LOAD_ANIM_NONE, 0, 0, fromCC);
       Serial.println("[CMD] SCREEN OK: 主屏");
     } else {
-      Serial.println("[CMD] SCREEN 格式错误，应为 SCREEN:CC / SCREEN:MAIN");
+      Serial.println("[CMD] SCREEN 格式错误，应为 SCREEN:CC / SCREEN:NET / SCREEN:MAIN");
     }
   }
   // CC:FOCUS:n — 模拟点击 CC 页列表第 n 行（1 起）切换焦点；n=0 取消钉选（远程调试用）
@@ -644,7 +625,9 @@ void wifi_handleCommand(const String &cmd) {
   // HELP / ? — 打印配置命令说明
   else if (cmd.equalsIgnoreCase("HELP") || cmd.equals("?")) {
     Serial.println("\n====== PCDash 串口配置命令帮助 ======");
-    Serial.println("  WIFI:ssid,password       - 配置 WiFi SSID 与密码（写入 EEPROM）");
+    Serial.println("  WIFI:ssid,password       - 配置 WiFi SSID 与密码（写入 NVS，立即重连）");
+    Serial.println("  PORTAL                   - 手动开启配网热点 PCDash-XXXX（http://192.168.4.1）");
+    Serial.println("  FORGET                   - 清除 WiFi 配置并进入配网");
     Serial.println("  PCIP:index,ip            - 设置槽位 PC IP (0-2, 如 PCIP:0,192.168.1.100)");
     Serial.println("  PORT:index,port          - 设置槽位 HTTP 轮询端口 (0-2, 默认 18266, 如 PORT:0,18266)");
     Serial.println("  DELPC:index              - 删除槽位 PC 配置并重排 (如 DELPC:0)");
@@ -667,7 +650,7 @@ void wifi_handleCommand(const String &cmd) {
     Serial.println("  CAM:ON/OFF/STATUS        - 按需开启/关闭摄像头或查看 Web 摄像头状态");
     Serial.println("  SHOT                     - 截屏并经串口发送 (Tools\\screenshot\\pcdash_shot.py 接收；WiFi 下也可访问 /screenshot.bmp)");
     Serial.println("  PERF                     - 输出 LVGL 渲染/推屏性能统计（两次 PERF 之间为统计窗口）");
-    Serial.println("  SCREEN:CC / SCREEN:MAIN  - 远程切换到 CC 详情页 / 主屏");
+    Serial.println("  SCREEN:CC/NET/MAIN      - 远程切换到 CC 详情页 / NETWORK 页 / 主屏");
     Serial.println("  CC:FOCUS:n               - CC 页焦点切到列表第 n 行（0=恢复自动）");
     Serial.println("  HELP                     - 打印此配置命令帮助说明");
     Serial.println("  注: 直接发送以 '{' 开头的 JSON 数据帧将通过串口直推通道解析上屏");

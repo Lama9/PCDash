@@ -133,7 +133,8 @@
 #define LV_USE_BTN        1
 #define LV_USE_BTNMATRIX  0
 #define LV_USE_CALENDAR   0
-#define LV_USE_CANVAS     0
+#define LV_USE_CANVAS     1   // lv_qrcode 基于 canvas
+#define LV_USE_QRCODE     1   // NETWORK 页二维码（网页地址 / 加入配网热点）
 #define LV_USE_CHART      0   /* 如后续需要折线图可开启 */
 #define LV_USE_CHECKBOX   0
 #define LV_USE_COLORWHEEL 0

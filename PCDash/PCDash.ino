@@ -16,6 +16,7 @@
 #include "data_model.h"
 #include "camera_server.h"
 #include "web_server.h"
+#include "net_manager.h"
 #include "screenshot.h"
 #include "ui/ui.h"
 #include "drivers/lv_port_disp.h"

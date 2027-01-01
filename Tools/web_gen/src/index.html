@@ -49,6 +49,9 @@ table{width:100%;border-collapse:collapse;font-size:14px}
 th{color:var(--sub);font-weight:600;text-align:left;padding:6px 8px;border-bottom:1px solid var(--border)}
 td{padding:6px 8px;border-bottom:1px solid var(--border)}
 tr.cur td{background:#18242F}
+.list{max-height:220px;overflow:auto;margin-top:8px;border:1px solid var(--border);border-radius:8px}
+.list div{padding:7px 10px;cursor:pointer;display:flex;justify-content:space-between;border-bottom:1px solid var(--border)}
+.list div:hover{background:#1C2530}
 .qbar{display:flex;align-items:center;gap:10px;font-size:13px;margin-top:6px}.qbar .hb{flex:1;margin:0}
 img.shot{width:100%;max-width:640px;image-rendering:pixelated;border-radius:8px;border:1px solid var(--border);display:block;margin-top:10px}
 /* 摄像头页 */
@@ -71,12 +74,13 @@ input[type=range]{padding:0;accent-color:var(--pri)}
 <header><div class="bar">
   <div class="logo"><b>PC</b>Dash</div>
   <nav>
-    <a href="#live" data-i="nav_live"></a><a href="#cam" data-i="nav_cam"></a><a href="#set" data-i="nav_set"></a><a href="#sys" data-i="nav_sys"></a>
+    <a href="#live" data-i="nav_live"></a><a href="#cam" data-i="nav_cam"></a><a href="#net" data-i="nav_net"></a><a href="#set" data-i="nav_set"></a><a href="#sys" data-i="nav_sys"></a>
   </nav>
   <div class="right"><span class="dot" id="conn"></span><span id="clock" class="num">--</span><button id="lang"></button></div>
 </div></header>
 
 <main>
+<div class="card" id="apBanner" style="display:none;margin-bottom:14px;border-color:var(--warn);color:var(--warn)"></div>
 <!-- 概览 -->
 <section id="p-live">
   <div class="grid g2">
@@ -155,6 +159,26 @@ input[type=range]{padding:0;accent-color:var(--pri)}
   </div>
 </section>
 
+<!-- 网络 -->
+<section id="p-net">
+  <div class="grid g2">
+    <div class="card"><h3 data-i="n_status"></h3><div class="kv num" id="netKv"></div></div>
+    <div class="card">
+      <h3>WiFi</h3>
+      <div class="row" style="margin-top:0"><button id="scanBtn" data-i="n_scan"></button><span class="msg" id="scanMsg" style="margin:0"></span></div>
+      <div class="list" id="scanList" style="display:none"></div>
+      <label data-i="n_ssid"></label><input id="ssid" autocomplete="off">
+      <label data-i="n_pass"></label><input id="pass" type="password" autocomplete="off">
+      <div class="row"><button class="pri" id="wifiSave" data-i="n_save"></button><button class="danger" id="wifiForget" data-i="n_forget"></button></div>
+      <div class="msg" id="wifiMsg"></div>
+      <h3 class="mt" data-i="n_portal"></h3>
+      <div class="note" data-i="n_portal_desc" style="margin-top:0"></div>
+      <div class="row"><button id="portalBtn" data-i="n_portal_btn"></button></div>
+      <div class="msg" id="portalMsg"></div>
+    </div>
+  </div>
+</section>
+
 <!-- 设置 -->
 <section id="p-set">
   <div class="grid g2" style="grid-template-columns:repeat(auto-fit,minmax(min(400px,100%),1fr))">
@@ -221,7 +245,14 @@ input[type=range]{padding:0;accent-color:var(--pri)}
 /* ============ 多语言 ============ */
 const L = {
   zh: {
-    nav_live: "概览", nav_cam: "摄像头", nav_set: "设置", nav_sys: "系统",
+    nav_live: "概览", nav_cam: "摄像头", nav_net: "网络", nav_set: "设置", nav_sys: "系统",
+    n_status: "网络状态", n_scan: "扫描 WiFi", n_ssid: "WiFi 名称（SSID）", n_pass: "密码", n_save: "保存并连接", n_forget: "忘记 WiFi",
+    n_portal: "配网热点", n_portal_desc: "手动开启 PCDash-XXXX 开放热点（无人连接 3 分钟后自动关闭），手机连接后访问 http://192.168.4.1。",
+    n_portal_btn: "开启配网热点", n_portal_on: "已开启配网热点", scanning: "扫描中…", nonet: "未找到网络",
+    n_saving: "已保存，设备正在连接 {s}…。若本页不再响应，请把手机/电脑连回该路由器，再打开 http://{h}.local",
+    confirm_forget: "清除 WiFi 配置并进入配网模式？设备将断开当前网络。", forgot: "已清除，设备进入配网模式",
+    k_mode: "模式", m_connected: "已连接", m_portal: "配网热点", m_connecting: "连接中", k_ap: "配网热点", k_apclients: "热点已连接设备", off: "关闭",
+    ap_banner: "当前为配网模式（热点 {s}）。请在「网络」页选择路由器并输入密码。",
     save: "保存", apply: "应用", saved: "已保存", del: "删除",
     t_pcs: "PC 数据源", t_pcs_desc: "设备通过 WiFi 轮询这些 PC 上的 PCDash 服务（默认端口 18266）。保存后立即重启轮询。", t_add: "添加 PC",
     t_ip: "IP 地址", t_port: "端口", t_badip: "IP 地址或端口无效",
@@ -262,7 +293,14 @@ const L = {
     d: "天", h: "时", m: "分", s: "秒"
   },
   en: {
-    nav_live: "Overview", nav_cam: "Camera", nav_set: "Settings", nav_sys: "System",
+    nav_live: "Overview", nav_cam: "Camera", nav_net: "Network", nav_set: "Settings", nav_sys: "System",
+    n_status: "Network status", n_scan: "Scan WiFi", n_ssid: "WiFi name (SSID)", n_pass: "Password", n_save: "Save & connect", n_forget: "Forget WiFi",
+    n_portal: "Setup hotspot", n_portal_desc: "Open the PCDash-XXXX hotspot manually (no password; closes after 3 minutes without clients). Connect, then open http://192.168.4.1.",
+    n_portal_btn: "Open setup hotspot", n_portal_on: "Setup hotspot opened", scanning: "Scanning…", nonet: "No networks found",
+    n_saving: "Saved. The device is connecting to {s}… If this page stops responding, reconnect to that router and open http://{h}.local",
+    confirm_forget: "Forget WiFi and start the setup hotspot? The device will leave the current network.", forgot: "Forgotten, setup hotspot starting",
+    k_mode: "Mode", m_connected: "Connected", m_portal: "Setup hotspot", m_connecting: "Connecting", k_ap: "Setup hotspot", k_apclients: "Hotspot clients", off: "Off",
+    ap_banner: "Setup mode (hotspot {s}). Choose your router on the Network tab.",
     save: "Save", apply: "Apply", saved: "Saved", del: "Delete",
     t_pcs: "PC data sources", t_pcs_desc: "The device polls the PCDash service on these PCs over WiFi (default port 18266). Polling restarts after saving.", t_add: "Add PC",
     t_ip: "IP address", t_port: "Port", t_badip: "Invalid IP address or port",
@@ -334,7 +372,7 @@ function setConn(ok) { $("conn").className = "dot " + (ok ? "ok" : "bad"); }
 function msg(id, text, cls) { const e = $(id); e.textContent = text || ""; e.className = "msg" + (cls ? " " + cls : ""); }
 
 /* ============ 页签路由 ============ */
-const PAGES = { live: null, cam: null, set: null, sys: null };   // 各页的 enter/leave 回调在下方注册
+const PAGES = { live: null, cam: null, net: null, set: null, sys: null };   // 各页的 enter/leave 回调在下方注册
 let curPage = "";
 function route() {
   let p = location.hash.slice(1);
@@ -604,10 +642,72 @@ PAGES.cam = {
 document.addEventListener("visibilitychange", () => { if (document.hidden && curPage === "cam") camStopBeacon(); });
 window.addEventListener("pagehide", camStopBeacon);
 
-/* ============ 设置 ============ */
 async function post(path, obj) {
   return api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: obj ? JSON.stringify(obj) : "" });
 }
+
+/* ============ 网络 ============ */
+let netTimer = null, lastInfo = null;
+/* 配网模式（只有热点、未连路由器）时在页面顶部显示提示条 */
+function updBanner(d) {
+  const w = (d && d.wifi) || {}, b = $("apBanner");
+  const on = w.ap && !w.connected;
+  b.style.display = on ? "" : "none";
+  if (on) b.textContent = t("ap_banner", { s: w.apSsid });
+}
+function renderNet(d) {
+  const w = d.wifi || {};
+  $("netKv").innerHTML = kv([
+    [t("k_mode"), `<span style="color:${w.connected ? "var(--good)" : w.ap ? "var(--warn)" : "var(--sub)"}">${t("m_" + (w.mode || "connecting"))}</span>`],
+    [t("k_ssid"), esc(w.ssid || "--")], [t("k_ip"), esc(w.ip || "--")], [t("k_rssi"), w.connected ? w.rssi + " dBm" : "--"],
+    [t("k_host"), esc(d.hostname)], [t("k_ap"), w.ap ? esc(`${w.apSsid}  (${w.apIp})`) : t("off")],
+    [t("k_apclients"), w.ap ? String(w.apClients) : "--"], [t("k_mac"), esc(d.mac)]
+  ]);
+  if (!$("ssid").value && w.ssid) $("ssid").value = w.ssid;
+}
+async function loadNet() {
+  try { const d = await api("/api/info"); lastInfo = d; setConn(true); updBanner(d); renderNet(d); } catch (e) { setConn(false); }
+}
+$("scanBtn").onclick = async () => {
+  $("scanBtn").disabled = true;
+  msg("scanMsg", t("scanning"));
+  try {
+    for (let i = 0; i < 15; i++) {
+      const j = await api("/api/scan");
+      if (!j.scanning) {
+        const list = $("scanList"), seen = new Set();
+        list.innerHTML = ""; list.style.display = "";
+        j.list.sort((a, b) => b.rssi - a.rssi).filter(n => n.ssid && !seen.has(n.ssid) && seen.add(n.ssid)).forEach(n => {
+          const d = document.createElement("div"), a = document.createElement("span"), b = document.createElement("span");
+          a.textContent = n.ssid + (n.open ? "" : " 🔒"); b.textContent = n.rssi + " dBm"; b.className = "num"; d.append(a, b);
+          d.onclick = () => { $("ssid").value = n.ssid; $("pass").focus(); };
+          list.append(d);
+        });
+        msg("scanMsg", j.list.length ? "" : t("nonet"));
+        return;
+      }
+      await new Promise(r => setTimeout(r, 1500));
+    }
+    msg("scanMsg", t("failed"), "err");
+  } catch (e) { msg("scanMsg", t("reqfail"), "err"); }
+  finally { $("scanBtn").disabled = false; }
+};
+$("wifiSave").onclick = async () => {
+  const ssid = $("ssid").value.trim();
+  if (!ssid) return;
+  try { await post("/api/wifi", { ssid, pass: $("pass").value }); msg("wifiMsg", t("n_saving", { s: ssid, h: (lastInfo && lastInfo.hostname || "pcdash.local").replace(/\.local$/, "") }), "ok"); }
+  catch (e) { msg("wifiMsg", t("reqfail"), "err"); }
+};
+$("wifiForget").onclick = async () => {
+  if (!confirm(t("confirm_forget"))) return;
+  try { await post("/api/forget"); msg("wifiMsg", t("forgot"), "ok"); } catch (e) { msg("wifiMsg", t("reqfail"), "err"); }
+};
+$("portalBtn").onclick = async () => {
+  try { await post("/api/portal"); msg("portalMsg", t("n_portal_on"), "ok"); setTimeout(loadNet, 1500); } catch (e) { msg("portalMsg", t("reqfail"), "err"); }
+};
+PAGES.net = { enter() { loadNet(); netTimer = setInterval(loadNet, 3000); }, leave() { clearInterval(netTimer); netTimer = null; } };
+
+/* ============ 设置 ============ */
 let setCfg = null, maxPc = 3, defPort = 18266, setTimer = null;
 const TZ = [["UTC+8  中国 / 新加坡 China", "CST-8"], ["UTC", "UTC0"], ["UTC+9  Japan / Korea", "JST-9"], ["UTC+7  Bangkok / Hanoi", "ICT-7"],
   ["UTC+5:30  India", "IST-5:30"], ["UTC+3  Moscow", "MSK-3"], ["UTC+1/+2  Central Europe", "CET-1CEST,M3.5.0,M10.5.0/3"],
@@ -710,6 +810,7 @@ async function loadInfo() {
   try {
     const d = await api("/api/info");
     setConn(true);
+    lastInfo = d; updBanner(d);
     const w = d.wifi || {};
     $("info").innerHTML = kv([
       [t("k_app"), esc(`${d.app} v${d.version}`)], [t("k_build"), esc(d.build)], [t("k_up"), fmtDur(d.uptime)],
@@ -734,6 +835,7 @@ function applyLang() {
   const wb = $("wb_mode").value;
   fillWb(); $("wb_mode").value = wb || "0";
   if (lastNow) renderNow(lastNow);
+  if (lastInfo) { updBanner(lastInfo); renderNet(lastInfo); }
   if (setCfg) {
     const hv = $("hwMode").value; fillHw(); $("hwMode").value = hv;
     $("hostNote").textContent = t("t_hostnote", { h: setCfg.hostname });
@@ -743,6 +845,11 @@ function applyLang() {
 $("lang").onclick = () => { lang = lang === "zh" ? "en" : "zh"; localStorage.setItem("pcdash_lang", lang); applyLang(); if (curPage === "sys") loadInfo(); };
 applyLang();
 updateRotUI();
+/* 配网模式下（只有热点）打开首页直接进入「网络」页 */
+api("/api/info").then(d => {
+  lastInfo = d; updBanner(d);
+  if (d.wifi && d.wifi.ap && !d.wifi.connected && (!location.hash || location.hash === "#live")) location.hash = "#net";
+}).catch(() => { });
 route();
 </script>
 </body>

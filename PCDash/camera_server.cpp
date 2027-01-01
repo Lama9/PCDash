@@ -819,7 +819,7 @@ void camera_server_print_status(void) {
     if (web_server_is_running() && wifi_isConnected()) {
         Serial.printf("  Web 服务: 已就绪 (http://%s/)\n", WiFi.localIP().toString().c_str());
     } else if (web_server_is_running()) {
-        Serial.println("  Web 服务: 已启动 (WiFi 断开)");
+        Serial.println("  Web 服务: 已启动 (STA 未连接，可经配网热点访问)");
     } else {
         Serial.println("  Web 服务: 未启动 (等待 WiFi 连接)");
     }

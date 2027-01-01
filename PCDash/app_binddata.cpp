@@ -15,6 +15,7 @@
 #include "data_model.h"
 #include "config.h"
 #include "ui_palette.h"
+#include "net_manager.h"
 
 // PCDash.ino 中定义的全局变量
 extern MonitorData pcData[];
@@ -27,6 +28,7 @@ extern MonitorData* datahub_currentData();
 
 // cc_screen.cpp 中定义
 extern void cc_screen_update(void);
+extern void net_screen_tick(const MonitorData* d);
 
 // ── 进度条上限（用于 W → % 换算）───────────────────────────
 #define MAX_CPU_PWR  200    // W
@@ -106,6 +108,8 @@ static void bind_statusbar(const MonitorData* d) {
     else if (d->source == 1) conn = "WiFi";
     else if (d->source == 2) conn = "Serial";
     else                     conn = "---";
+    // 配网热点模式（STA 未连接）且不是 USB 数据源 → 显示 AP，提示可点击查看 NETWORK 页
+    if (net_isPortal() && WiFi.status() != WL_CONNECTED && !(d->connected && d->source == 2)) conn = "AP";
     set_text_if_changed(ui_lblconntype, conn);
 }
 
@@ -391,6 +395,7 @@ void app_binddata_update(void) {
     bind_lower(d);
     bind_dots();
     cc_screen_update();   // 若在CC详情页则热刷新，否则立即返回
+    net_screen_tick(d);   // NETWORK 页刷新 + 配网时自动进入/联网后自动返回
 
     xSemaphoreGive(g_data_mutex);
 
